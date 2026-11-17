@@ -1,0 +1,165 @@
+---
+title: "12. beadandó – Dummy változók és az előrejelzés javítása"
+subtitle: "Diszkriminanciaelemzés és logisztikus regresszió"
+output:
+  html_document:
+    toc: true
+    number_sections: true
+    self_contained: true
+---
+
+**Feladat:** Dummy változók bevezetésével javítsa a diszkriminanciaelemzés és a logisztikus regresszió előrejelző képességét! Hogyan értelmezhetők az új változók?
+
+# 1. Adatok és eredeti modellek
+
+```{r setup, message=FALSE, warning=FALSE}
+library(foreign)
+library(knitr)
+library(MASS)
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 7, fig.height = 4.5)
+```
+
+```{r adatok}
+adat <- read.spss("hivo.sav", to.data.frame = TRUE,
+                  use.value.labels = FALSE)
+names(adat) <- tolower(names(adat))
+adat <- na.omit(adat[, c("hivo", "neme", "kor", "iskoszt",
+                          "teltip", "gyvalsz", "gyfelek")])
+# A második faktorszint ("igen") a logisztikus regresszió eseménye.
+adat$hivo <- factor(adat$hivo, levels = c(0, 1),
+                     labels = c("nem", "igen"))
+cat("Teljes elemszám:", nrow(adat), "\n")
+kable(head(adat, 10))
+```
+
+A `hivo` változó két kategóriája miatt a diszkriminanciaelemzés és a binomiális logisztikus regresszió is alkalmazható. Először az órai változókkal dolgozom: nem, életkor, iskolázottság, településtípus, vallásos neveltetés és születéskori felekezet.
+
+Ugyanazokat a tanuló- és tesztmegfigyeléseket használom a két eredeti és a két javított modellnél, hogy összehasonlítható legyen a helyes besorolások aránya. A felosztás rögzített, körülbelül 70/30 arányú.
+
+```{r mintafelosztas}
+sor <- seq_len(nrow(adat))
+teszt_sor <- which((sor %% 10) %in% c(2, 5, 8))
+train0 <- adat[-teszt_sor, ]
+test0 <- adat[teszt_sor, ]
+cat("Tanulóminta:", nrow(train0), "fő; tesztminta:", nrow(test0), "fő\n")
+```
+
+```{r alapmodellek}
+alap_keplet <- hivo ~ neme + kor + iskoszt + teltip + gyvalsz + gyfelek
+alap_lda <- MASS::lda(alap_keplet, data = train0)
+alap_log <- glm(alap_keplet, data = train0, family = binomial)
+summary(alap_log)
+```
+
+# 2. Új dummy változók
+
+A `gyfelek` nominális változó: az 1–5 értékek között nem értelmezhető számszerű távolság. Ezért az egyes felekezeti kategóriák külön 0–1 változókat kapnak. A településtípust is kategóriák szerint kezelem. Az életkorban külön jelzem az 50 és a 65 éves küszöböt, az iskolázottságnál pedig az alapfokú végzettséget.
+
+```{r dummyk}
+uj <- adat
+uj$felekezet_nincs <- as.integer(uj$gyfelek == 5)
+uj$felekezet_protestans <- as.integer(uj$gyfelek %in% c(3, 4))
+uj$felekezet_gorogkat <- as.integer(uj$gyfelek == 2)
+uj$budapest <- as.integer(uj$teltip == 4)
+uj$varos <- as.integer(uj$teltip %in% c(2, 3))
+uj$kor50 <- as.integer(uj$kor >= 50)
+uj$kor65 <- as.integer(uj$kor >= 65)
+uj$alapfok <- as.integer(uj$iskoszt <= 8)
+
+jelentes <- data.frame(
+  Dummy = c("felekezet_nincs", "felekezet_protestans", "felekezet_gorogkat",
+            "budapest", "varos", "kor50", "kor65", "alapfok"),
+  Jelentese = c("Születésekor nem jegyezték be felekezetbe",
+               "Református vagy evangélikus felekezetbe jegyezték be",
+               "Görögkatolikus felekezetbe jegyezték be",
+               "Budapesten él", "Városban vagy megyeszékhelyen él",
+               "Legalább 50 éves", "Legalább 65 éves",
+               "Legfeljebb nyolc iskolai osztályt végzett")
+)
+kable(jelentes, col.names = c("Dummy változó", "Mit jelent az 1 érték?"))
+```
+
+A felekezetnél a római katolikus, a településnél a község a viszonyítási kategória. Az 50 és 65 éves jelzők egymásra épülnek: a legalább 65 éveseknél mindkettő 1. A `neme` és a `gyvalsz` változó már eleve kétkategóriás, ezért azokat megtartom.
+
+# 3. A javított modellek
+
+```{r ujmodellek}
+train1 <- uj[-teszt_sor, ]
+test1 <- uj[teszt_sor, ]
+
+uj_keplet <- hivo ~ neme + kor + iskoszt + gyvalsz +
+  felekezet_nincs + felekezet_protestans + felekezet_gorogkat +
+  budapest + varos + kor50 + kor65 + alapfok
+
+uj_lda <- MASS::lda(uj_keplet, data = train1)
+uj_log <- glm(uj_keplet, data = train1, family = binomial)
+summary(uj_log)
+```
+
+# 4. A tesztmintán mért előrejelző képesség
+
+A logisztikus regresszió 0,5 fölötti becsült valószínűség esetén „igen” választ jósol. A helyes besorolások arányát ugyanazon tesztmintán számolom.
+
+```{r pontossag}
+p_lda0 <- predict(alap_lda, newdata = test0)$class
+p_lda1 <- predict(uj_lda, newdata = test1)$class
+p_log0 <- factor(ifelse(predict(alap_log, newdata = test0,
+                                 type = "response") > 0.5, "igen", "nem"),
+                 levels = levels(adat$hivo))
+p_log1 <- factor(ifelse(predict(uj_log, newdata = test1,
+                                 type = "response") > 0.5, "igen", "nem"),
+                 levels = levels(adat$hivo))
+
+pontossag <- function(joslat, teny) mean(joslat == teny)
+lda0 <- pontossag(p_lda0, test0$hivo)
+lda1 <- pontossag(p_lda1, test1$hivo)
+log0 <- pontossag(p_log0, test0$hivo)
+log1 <- pontossag(p_log1, test1$hivo)
+
+tabla <- data.frame(
+  Modszertan = c("Diszkriminanciaelemzés", "Logisztikus regresszió"),
+  Eredeti_modell_szazalek = 100 * c(lda0, log0),
+  Dummy_modell_szazalek = 100 * c(lda1, log1),
+  Valtozas_szazalekpont = 100 * c(lda1 - lda0, log1 - log0)
+)
+kable(tabla, digits = 2, col.names = c("Módszer", "Eredeti (%)",
+                                      "Dummy változós (%)", "Változás (százalékpont)"))
+```
+
+```{r pontossagi_abra}
+barplot(rbind(100 * c(lda0, log0), 100 * c(lda1, log1)),
+        beside = TRUE, names.arg = c("Diszkriminancia", "Logisztikus"),
+        ylim = c(0, 100), ylab = "Helyes besorolás (%)",
+        main = "Az eredeti és az új modell összehasonlítása",
+        legend.text = c("Eredeti", "Dummy változós"))
+```
+
+```{r konfuzios_tablak}
+cat("Diszkriminanciaelemzés, dummy változós modell:\n")
+kable(table(Tenyleges = test1$hivo, Becsult = p_lda1))
+cat("Logisztikus regresszió, dummy változós modell:\n")
+kable(table(Tenyleges = test1$hivo, Becsult = p_log1))
+```
+
+# 5. Az új változók értelmezése
+
+A logisztikus regresszió együtthatóinak exponenciálisa az **esélyhányados**. Például a `felekezet_nincs` értéke a római katolikus viszonyítási csoporthoz képest értelmezhető, miközben a többi magyarázó változó változatlan.
+
+```{r eselyhanyadosok}
+b <- coef(summary(uj_log))
+or_tabla <- data.frame(
+  Valtozo = rownames(b),
+  Eselyhanyados = exp(b[, "Estimate"]),
+  p_ertek = b[, "Pr(>|z|)"], row.names = NULL
+)
+or_tabla <- or_tabla[or_tabla$Valtozo != "(Intercept)", ]
+kable(or_tabla, digits = 3,
+      col.names = c("Tényező", "Esélyhányados", "p-érték"))
+```
+
+Az esélyhányados nem azonos a valószínűségek arányával. Az életkori küszöbváltozók együtthatói a folytonos `kor` változó mellett értendők: az életkor fokozatos hatásán felüli különbséget jelzik.
+
+# 6. Következtetés
+
+A diszkriminanciaelemzés pontossága **`r round(100 * lda0, 1)`%-ról `r round(100 * lda1, 1)`%-ra**, a logisztikus regresszióé **`r round(100 * log0, 1)`%-ról `r round(100 * log1, 1)`%-ra** változott. A dummy változók azért indokoltak, mert a nominális felekezetet nem kezelik mesterségesen folytonos mennyiségként, és a korcsoportok közötti eltérések is megjelenhetnek. A tényleges változást a tesztmintán kell megítélni; kis eltérés önmagában nem bizonyít más mintákon is megmaradó előnyt.

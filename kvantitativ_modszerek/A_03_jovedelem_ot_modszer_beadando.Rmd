@@ -1,0 +1,226 @@
+---
+title: "3. beadandó – Jövedelem, iskolázottság és származás"
+subtitle: "Varianciaelemzés, regresszió, klaszterezés, diszkriminancia- és korrespondenciaanalízis"
+output:
+  html_document:
+    toc: true
+    number_sections: true
+    self_contained: true
+---
+
+**Feladat:** Az `A_03.sav` állomány alapján vizsgálja meg, mely tényezők állnak kapcsolatban az egy főre jutó jövedelemmel, ezek szignifikánsak és relevánsak-e, valamint hány egymástól szignifikánsan eltérő csoport azonosítható az iskolai végzettség és a származás szerint.
+
+# 1. Adatok betöltése
+
+```{r setup, message=FALSE, warning=FALSE}
+library(foreign)
+library(knitr)
+library(MASS)
+library(car)
+library(cluster)
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 7, fig.height = 4.5)
+```
+
+```{r adatok}
+adat <- read.spss("A_03.sav", to.data.frame = TRUE,
+                  use.value.labels = FALSE)
+names(adat) <- tolower(names(adat))
+adat <- na.omit(adat[, c("ethnic", "isk", "egyfojov")])
+adat$ethnic <- factor(adat$ethnic, levels = c(1, 2),
+                       labels = c("magyar", "szlovák"))
+adat$isk <- factor(adat$isk, levels = 1:4,
+                    labels = c("alapfok", "szakmunkásképző", "középfok", "felsőfok"))
+adat$profil <- interaction(adat$isk, adat$ethnic, sep = "_", drop = TRUE)
+cat("Teljes esetek száma:", nrow(adat), "\n")
+kable(head(adat, 10))
+```
+
+Az `egyfojov` a számszerű eredményváltozó; az `isk` és `ethnic` kategóriás magyarázó változók. Az iskolázottság négy, a származás két kategóriát tartalmaz, így együtt nyolc lehetséges profilt alkotnak. A szignifikancia nem azonos a gyakorlati relevanciával, és a kapcsolatok nem bizonyítanak oksági hatást.
+
+```{r leiro}
+leiro <- aggregate(egyfojov ~ isk + ethnic, data = adat,
+                   FUN = function(x) c(fo = length(x), atlag = mean(x), median = median(x)))
+leiro <- data.frame(isk = leiro$isk, ethnic = leiro$ethnic,
+                    fo = leiro$egyfojov[, "fo"],
+                    atlag = leiro$egyfojov[, "atlag"],
+                    median = leiro$egyfojov[, "median"])
+kable(leiro, digits = 3,
+      col.names = c("Végzettség", "Származás", "Fő", "Átlagjövedelem", "Medián"))
+```
+
+# 2. Varianciaelemzés
+
+Először a két kategóriás ismérvet külön vizsgálom, majd együtt is szerepeltetem őket. Az ANOVA a csoportátlagok egyenlőségét teszteli.
+
+```{r anova}
+a_isk <- aov(egyfojov ~ isk, data = adat)
+a_ethnic <- aov(egyfojov ~ ethnic, data = adat)
+summary(a_isk)
+summary(a_ethnic)
+TukeyHSD(a_isk)
+```
+
+```{r anova_feltetelek}
+modell <- lm(egyfojov ~ isk + ethnic, data = adat)
+shapiro.test(resid(modell))
+car::leveneTest(egyfojov ~ profil, data = adat)
+kruskal.test(egyfojov ~ isk, data = adat)
+kruskal.test(egyfojov ~ ethnic, data = adat)
+```
+
+A normalitás és a szóráshomogenitás ellenőrzése fontos az ANOVA értékeléséhez. Ha e feltételek sérülnek, az átlagkülönbség-vizsgálatot óvatosan kell értelmezni. A Kruskal–Wallis-próba rangokon alapuló kiegészítő ellenőrzés, de nem pontosan ugyanazt a hipotézist vizsgálja.
+
+```{r anova_abra, fig.width=9, fig.height=4}
+par(mfrow = c(1, 2))
+boxplot(egyfojov ~ isk, data = adat, las = 2,
+        xlab = "", ylab = "Egy főre jutó jövedelem", main = "Iskolai végzettség")
+boxplot(egyfojov ~ ethnic, data = adat,
+        xlab = "", ylab = "Egy főre jutó jövedelem", main = "Származás")
+par(mfrow = c(1, 1))
+```
+
+# 3. Regresszióelemzés
+
+A regresszióban mindkét magyarázó változót faktorként szerepeltetem: az együtthatók így a referencia-kategóriákhoz képesti átlagkülönbségek. A kölcsönhatást külön ellenőrzöm.
+
+```{r regresszio}
+modell <- lm(egyfojov ~ isk + ethnic, data = adat)
+modell_kolcsonhatas <- lm(egyfojov ~ isk * ethnic, data = adat)
+summary(modell)
+anova(modell, modell_kolcsonhatas)
+```
+
+A modell R-négyzete **`r round(100 * summary(modell)$r.squared, 2)`%**: ez mutatja a két tényező együttes mintabeli magyarázóerejét. A p-értékek a statisztikai szignifikanciát, az R-négyzet a kapcsolat gyakorlati nagyságát segít megítélni.
+
+# 4. Klaszterelemzés
+
+A két kategóriás ismérvből nyolc iskolázottság–származás profil képezhető. A klaszterezést ezek **átlagjövedelmén** végzem el, nem pedig az etnikum és az iskolázottság önkényes 1–4 kódjain. Így a klaszterek hasonló jövedelmű profilokat jelentenek; a klaszterezés önmagában nem bizonyít szignifikáns különbséget.
+
+```{r klaszter}
+profil_atlag <- aggregate(egyfojov ~ profil, data = adat, mean)
+profil_atlag$fo <- as.integer(table(adat$profil)[as.character(profil_atlag$profil)])
+x <- matrix(profil_atlag$egyfojov, ncol = 1)
+set.seed(1)
+km <- kmeans(x, centers = 2, nstart = 50)
+ward <- hclust(dist(x), method = "ward.D2")
+profil_atlag$K_kozep <- km$cluster
+profil_atlag$Ward <- cutree(ward, k = 2)
+kable(profil_atlag, digits = 3,
+      col.names = c("Iskolázottság–származás profil", "Átlagjövedelem",
+                    "Fő", "K-közép", "Ward"))
+cat("K-közép sziluettérték:",
+    round(mean(cluster::silhouette(km$cluster, dist(x))[, "sil_width"]), 3), "\n")
+```
+
+```{r klaszter_abra, fig.width=8, fig.height=4}
+plot(profil_atlag$egyfojov, rep(1, nrow(profil_atlag)),
+     col = km$cluster + 1, pch = 19, yaxt = "n", ylab = "",
+     xlab = "A profil átlagjövedelme", ylim = c(0.8, 1.2),
+     main = "A nyolc profil két klasztere")
+text(profil_atlag$egyfojov, rep(1, nrow(profil_atlag)),
+     labels = as.character(profil_atlag$profil), pos = 3, cex = 0.62)
+```
+
+# 5. Diszkriminanciaelemzés
+
+A diszkriminanciaelemzéshez csoportos eredményváltozó kell. Ezért **csak ennél az elemzésnél** az egy főre jutó jövedelmet a mintabeli medián alapján két kategóriába osztom. A besorolást külön tesztmintán ellenőrzöm; ez az elemzés nem helyettesíti a folytonos jövedelem regresszióját.
+
+```{r diszkriminancia}
+hatar <- median(adat$egyfojov)
+adat$jov_csoport <- factor(ifelse(adat$egyfojov > hatar, "Magasabb", "Alacsonyabb"),
+                           levels = c("Alacsonyabb", "Magasabb"))
+teszt_sor <- which(seq_len(nrow(adat)) %% 5 == 0)
+tanulo <- adat[-teszt_sor, ]
+teszt <- adat[teszt_sor, ]
+disz <- MASS::lda(jov_csoport ~ isk + ethnic, data = tanulo)
+becsult <- predict(disz, newdata = teszt)$class
+kable(table(Tenyleges = teszt$jov_csoport, Becsult = becsult))
+cat("Helyes besorolás:", round(100 * mean(becsult == teszt$jov_csoport), 1), "%\n")
+cat("Egyszerű többségi besorolás a tesztmintán:",
+    round(100 * max(prop.table(table(teszt$jov_csoport))), 1), "%\n")
+```
+
+# 6. Korrespondenciaanalízis
+
+Ez a módszer **az iskolázottság és az etnikai kategóriák egymás közötti kapcsolatát** vizsgálja. A jövedelem itt nem szerepel. A kereszttáblát khi-négyzet-próbával ellenőrzöm, majd a `MASS::corresp` függvénnyel meghatározom az egyetlen lehetséges korrespondenciatengelyt (négy sor és két oszlop esetén egy tengely van).
+
+```{r korrespondencia}
+kereszt <- table(adat$isk, adat$ethnic)
+kable(kereszt, caption = "Iskolázottság és származás kereszttáblája")
+chi <- chisq.test(kereszt)
+chi
+cat("Cramér-féle V:",
+    round(sqrt(unname(chi$statistic) / (sum(kereszt) *
+                                      min(nrow(kereszt) - 1, ncol(kereszt) - 1))), 3), "\n")
+# A corresp formula-alapú metódusát használjuk, nem a table objektumot.
+# Ez közvetlenül az eredeti két faktorból készíti a korrespondenciaelemzést,
+# így biztosan nem a hibát adó corresp.default() metódus fut le.
+ka <- MASS::corresp(~ isk + ethnic, data = adat, nf = 1)
+ka
+```
+
+```{r korrespondencia_abra}
+sor_pont <- as.numeric(ka$rscore)
+oszlop_pont <- as.numeric(ka$cscore)
+names(sor_pont) <- rownames(kereszt)
+names(oszlop_pont) <- colnames(kereszt)
+plot(c(sor_pont, oszlop_pont), rep(0, length(c(sor_pont, oszlop_pont))),
+     pch = 19, col = c(rep(2, length(sor_pont)), rep(4, length(oszlop_pont))),
+     ylim = c(-0.3, 0.3), yaxt = "n", ylab = "",
+     xlab = "Korrespondenciatengely", main = "Iskolázottság és származás")
+text(c(sor_pont, oszlop_pont),
+     rep(0.08, length(c(sor_pont, oszlop_pont))),
+     labels = c(names(sor_pont), names(oszlop_pont)), cex = 0.85)
+legend("bottomleft", legend = c("Iskolai végzettség", "Származás"),
+       col = c(2, 4), pch = 19, bty = "n")
+```
+
+# 7. Hány szignifikánsan eltérő csoport van?
+
+A négy végzettségi és két etnikai kategória együtt **nyolc megfigyelhető profilt** ad. Ez azonban nem jelenti azt, hogy mind a nyolc profil jövedelmi átlaga szignifikánsan különbözne. A Tukey-féle páronkénti összehasonlításokkal ezt külön ellenőrzöm.
+
+```{r tukey_csoportok}
+profil_anova <- aov(egyfojov ~ profil, data = adat)
+tuk <- TukeyHSD(profil_anova, "profil")$profil
+kable(tuk, digits = 4,
+      caption = "A nyolc profil páronkénti Tukey-próbája")
+cat("Szignifikáns profilpárok száma (p < 0,05):",
+    sum(tuk[, "p adj"] < 0.05), "a", nrow(tuk), "párból.\n")
+```
+
+Azt is ellenőrzöm, hogy legfeljebb hány olyan **konkrét profilt** lehet kiválasztani, amelyek egy kiválasztott csoporton belül mind páronként szignifikánsan különböznek. Ez nem egyenlő azzal, hogy az összes válaszadót ilyen számú, egymástól elkülönülő csoportra lehetne osztani.
+
+```{r paronkent_eltero_profilok}
+szintek <- levels(adat$profil)
+elter <- matrix(FALSE, nrow = length(szintek), ncol = length(szintek),
+                dimnames = list(szintek, szintek))
+for (i in seq_len(length(szintek) - 1)) {
+  for (j in (i + 1):length(szintek)) {
+    par_nev <- paste0(szintek[j], "-", szintek[i])
+    elter[i, j] <- elter[j, i] <- tuk[par_nev, "p adj"] < 0.05
+  }
+}
+max_profil <- 1L
+pelda <- szintek[1]
+for (k in seq(length(szintek), 2L, by = -1L)) {
+  lehetseges <- combn(szintek, k, simplify = FALSE)
+  jo <- vapply(lehetseges,
+               function(v) all(elter[v, v][upper.tri(elter[v, v])]),
+               logical(1))
+  if (any(jo)) {
+    max_profil <- k
+    pelda <- lehetseges[[which(jo)[1]]]
+    break
+  }
+}
+cat("Páronként szignifikánsan eltérő kiválasztható profilok maximális száma:",
+    max_profil, "\n")
+cat("Egy lehetséges példa:", paste(pelda, collapse = "; "), "\n")
+```
+
+# 8. Összegzés
+
+Az ANOVA és a regresszió alapján megállapítható, hogy az iskolai végzettség és a származás csoportjai között van-e jövedelmi különbség. A regressziós modell által megmagyarázott arány **`r round(100 * summary(modell)$r.squared, 2)`%**, amely a gyakorlati relevancia megítéléséhez is fontos. A klaszterezés hasonló átlagjövedelmű profilokat keres, de nem végez szignifikanciatesztet. A korrespondenciaanalízis az iskolázottság és a származás közötti kapcsolatot vizsgálja, míg a diszkriminanciaelemzés az alacsonyabb és a magasabb jövedelmi csoport előrejelzését szemlélteti.
+
+A nyolc lehetséges profilból **`r max_profil`** olyan profil választható ki, amelyek egymástól páronként szignifikánsan eltérnek. Ez **nem** a teljes minta egyértelmű, `r max_profil` osztályba való felosztása. A normalitás és varianciahomogenitás sérülése esetén a szignifikanciatesztek következtetései különös óvatosságot igényelnek.

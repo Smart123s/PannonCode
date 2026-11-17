@@ -1,0 +1,245 @@
+---
+title: "13. beadandó – A vasúti áruszállítás hosszú távú előrejelzése"
+subtitle: "Idősor-felbontás, trendmodellek és negyedéves előrejelzés"
+output:
+  html_document:
+    toc: true
+    number_sections: true
+    theme: lumen
+    fig_caption: true
+---
+
+# A feladat
+
+Olyan modellt keresek, amely a vasúti áruszállítás negyedéves ingadozását figyelembe véve hosszabb távra is előrejelzést ad. A 13. órai anyagban szereplő idősor-felbontásból indulok ki. A lineáris trendhez képest egy **csillapított trendű, szezonálisan korrigált modellt** is kipróbálok. A hosszú távú előrejelzésnél az is szempont, hogy az eredmény ne lehessen negatív, és a csökkenés ne folytatódjon korlátlan ütemben.
+
+# Adatok beolvasása
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo=TRUE, warning=FALSE, message=FALSE,
+                      fig.width=8, fig.height=4.8)
+options(scipen=999, digits=4)
+for (csomag in c("readxl", "forecast", "knitr")) {
+  if (!requireNamespace(csomag, quietly=TRUE)) {
+    stop(paste0("Hiányzó R-csomag: ", csomag,
+                ". Telepítés: install.packages('", csomag, "')"))
+  }
+}
+```
+
+```{r beolvasas}
+adat <- as.data.frame(readxl::read_excel("aruszall.xls"))
+stopifnot(all(c("EV", "NEGYEDEV", "ARUSZALL") %in% names(adat)))
+adat <- adat[, c("EV", "NEGYEDEV", "ARUSZALL")]
+adat <- na.omit(adat)
+adat$EV <- as.integer(adat$EV)
+adat$NEGYEDEV <- as.integer(adat$NEGYEDEV)
+adat$ARUSZALL <- as.numeric(adat$ARUSZALL)
+adat <- adat[order(adat$EV, adat$NEGYEDEV), ]
+stopifnot(all(adat$ARUSZALL > 0), all(adat$NEGYEDEV %in% 1:4))
+stopifnot(all(diff(4L * adat$EV + adat$NEGYEDEV) == 1L))
+adat$t <- seq_len(nrow(adat))
+adat$negyedev <- factor(adat$NEGYEDEV, levels=1:4)
+aruszall <- ts(adat$ARUSZALL,
+               start=c(adat$EV[1], adat$NEGYEDEV[1]), frequency=4)
+knitr::kable(adat[, 1:3], caption="Negyedéves vasúti áruszállítás")
+```
+
+Az adatsor `r nrow(adat)` negyedévet fog át, `r min(adat$EV)` és `r max(adat$EV)` között. A négy negyedév ismétlődése miatt a szezonális hatás megvizsgálható. A mintában a legkisebb érték **`r format(min(adat$ARUSZALL), big.mark=" ")`** (`r adat$EV[which.min(adat$ARUSZALL)]`. év `r adat$NEGYEDEV[which.min(adat$ARUSZALL)]`. negyedév). Ez feltűnően alacsony adat, amely torzíthatja az illesztést. Az eredeti fájl alapján dolgozom, tehát ezt az értéket nem módosítom.
+
+```{r idosor-abra, fig.cap="A vasúti áruszállítás negyedéves idősora"}
+plot(aruszall, type="o", pch=16, col="steelblue4", lwd=2,
+     xlab="Év", ylab="Áruszállítás", main="Vasúti áruszállítás (1990–1994)")
+grid()
+```
+
+# Idősor-felbontás
+
+A 13. órai gyakorlat az `stl()` függvényt alkalmazta. Itt a logaritmizált idősort bontom fel, mert az eredeti értékekre visszatérve így **multiplikatív jellegű** szezonális ingadozás is megengedhető. Az `stl()` az idősort trendre, szezonális és maradéktagra bontja.
+
+```{r felbontas, fig.cap="A logaritmizált idősor STL-felbontása"}
+felbontas <- stl(log(aruszall), s.window="periodic", robust=TRUE)
+plot(felbontas)
+```
+
+A `robust=TRUE` beállítás az egyedi kiugró megfigyeléseknek kisebb súlyt adhat a felbontásnál. Öt év alapján a negyedéves mintázat felismerhető, de nem feltétlenül állandó hosszú időn át.
+
+# Három eljárás összehasonlítása
+
+Az utolsó négy negyedévet (1994) tesztadatként különítem el, és a megelőző évekből készítek előrejelzést. Így nemcsak a mintán belüli illeszkedést, hanem az **egyetlen teljes tesztévre számított előrejelzési hibát** is összehasonlíthatom.
+
+A vizsgált modellek:
+
+1. **Szezonálisan naiv:** az előző év azonos negyedévének értékét jelzi előre.
+2. **Exponenciális trend negyedéves hatással:** `lm(log(ARUSZALL) ~ t + negyedev)`. Az exponenciálás miatt a becslés pozitív, de hosszú távon a nulla felé tarthat.
+3. **STL + csillapított exponenciális simítás:** a logaritmizált sorból levonom a negyedéves szezonális komponenst, a szezonálisan tisztított sorra csillapított trendű ETS-modellt illesztek, majd az előrejelzett negyedéves szezonhatást visszaadom és exponenciálok. Így a távoli becsült trend ellaposodhat, és az előrejelzés pozitív marad.
+
+```{r modell-fuggveny}
+# A függvény valóban a megadott idősorból becsül és jelez előre.
+csillapitott_elorejelzes <- function(sor, h) {
+  stl_fit <- stl(log(sor), s.window="periodic", robust=TRUE)
+  szezon <- as.numeric(stl_fit$time.series[, "seasonal"])
+  tisztitott <- ts(as.numeric(log(sor)) - szezon,
+                  start=start(sor), frequency=frequency(sor))
+  # AAN: additív hiba, additív trend, külön szezonális ETS-tag nélkül.
+  # A szezonális tagot a fenti STL-felbontás kezeli.
+  fit <- forecast::ets(tisztitott, model="AAN", damped=TRUE)
+  elore <- forecast::forecast(fit, h=h, level=c(80, 95))
+  szezon_negyedev <- tapply(szezon, as.integer(cycle(sor)), mean)
+  utolso_negyedev <- as.integer(tail(cycle(sor), 1))
+  uj_negyedevek <- ((utolso_negyedev - 1L + seq_len(h)) %% 4L) + 1L
+  szezon_uj <- as.numeric(szezon_negyedev[as.character(uj_negyedevek)])
+  list(
+    fit=fit,
+    felbontas=stl_fit,
+    atlag=exp(as.numeric(elore$mean) + szezon_uj),
+    also80=exp(as.numeric(elore$lower[, 1]) + szezon_uj),
+    felso80=exp(as.numeric(elore$upper[, 1]) + szezon_uj),
+    also95=exp(as.numeric(elore$lower[, 2]) + szezon_uj),
+    felso95=exp(as.numeric(elore$upper[, 2]) + szezon_uj),
+    maradek=as.numeric(residuals(fit))
+  )
+}
+```
+
+```{r teszt-illesztes}
+h_teszt <- 4
+tr <- adat[seq_len(nrow(adat) - h_teszt), ]
+te <- adat[(nrow(adat) - h_teszt + 1):nrow(adat), ]
+tr_sor <- ts(tr$ARUSZALL,
+             start=c(tr$EV[1], tr$NEGYEDEV[1]), frequency=4)
+
+mod_exp <- lm(log(ARUSZALL) ~ t + negyedev, data=tr)
+becs_exp <- as.numeric(exp(predict(mod_exp, newdata=te)))
+becs_naiv <- as.numeric(forecast::snaive(tr_sor, h=h_teszt)$mean)
+mod_csill <- csillapitott_elorejelzes(tr_sor, h=h_teszt)
+becs_csill <- mod_csill$atlag
+
+teszt <- data.frame(EV=te$EV, Negyedev=te$NEGYEDEV,
+                   Teny=te$ARUSZALL, Szezonalis_naiv=becs_naiv,
+                   Exponencialis_trend=becs_exp,
+                   Csillapitott_trend=becs_csill)
+knitr::kable(round(teszt, 1),
+             caption="Az 1994-es tesztév tényleges és előrejelzett adatai")
+```
+
+```{r modell-hibak}
+rmse <- function(t, b) sqrt(mean((t - b)^2))
+mae <- function(t, b) mean(abs(t - b))
+mertek <- data.frame(
+  Modell=c("Szezonálisan naiv", "Exponenciális trend", "STL + csillapított ETS"),
+  RMSE=c(rmse(te$ARUSZALL, becs_naiv),
+         rmse(te$ARUSZALL, becs_exp),
+         rmse(te$ARUSZALL, becs_csill)),
+  MAE=c(mae(te$ARUSZALL, becs_naiv),
+        mae(te$ARUSZALL, becs_exp),
+        mae(te$ARUSZALL, becs_csill))
+)
+knitr::kable(transform(mertek, RMSE=round(RMSE, 1), MAE=round(MAE, 1)),
+             caption="Előrejelzési hibák az utolsó négy negyedéven (a kisebb jobb)")
+```
+
+A tesztadatokon a legalacsonyabb RMSE-t a **`r mertek$Modell[which.min(mertek$RMSE)]`** adja. A különbségeket azonban óvatosan értelmezem: négy tesztmegfigyelés nem elegendő egy modell hosszú távú megbízhatóságának bizonyítására.
+
+# Hosszú távú előrejelzés
+
+A hosszabb, tízéves (40 negyedéves) horizonton a **csillapított trendű megoldást** részesítem előnyben. Ez a logaritmikus skálán fokozatosan ellaposodó trendet ad; az exponenciálás biztosítja, hogy a pontelőrejelzés pozitív legyen. A modellt most már a teljes adatsoron újraillesztem.
+
+```{r hosszutavu-szamitas}
+h <- 40
+vegso <- csillapitott_elorejelzes(aruszall, h=h)
+mod_exp_teljes <- lm(log(ARUSZALL) ~ t + negyedev, data=adat)
+
+# A megfigyelések után következő negyedévek előállítása.
+kezdo_index <- 4L * tail(adat$EV, 1) + tail(adat$NEGYEDEV, 1) - 1L
+index <- kezdo_index + seq_len(h)
+uj_adat <- data.frame(t=nrow(adat) + seq_len(h),
+                     negyedev=factor(index %% 4L + 1L, levels=1:4))
+
+prognozis <- data.frame(
+  EV=index %/% 4L,
+  NEGYEDEV=index %% 4L + 1L,
+  Csillapitott=vegso$atlag,
+  Also_80=vegso$also80,
+  Felso_80=vegso$felso80,
+  Also_95=vegso$also95,
+  Felso_95=vegso$felso95,
+  Exponencialis=as.numeric(exp(predict(mod_exp_teljes, newdata=uj_adat)))
+)
+
+knitr::kable(round(prognozis[seq(4, h, by=4), ], 1),
+             caption="Hosszú távú, minden év IV. negyedévére adott előrejelzés")
+```
+
+A 95%-os előrejelzési intervallum a hosszabb időhorizonton egyre bizonytalanabb becslést jelez. A szezonális komponens becslési hibája nincs külön modellezve, ezért az intervallumot **nem tekintem a teljes modellbizonytalanság tökéletes leírásának**.
+
+```{r hosszutavu-abra, fig.cap="Megfigyelt áruszállítás és a következő tíz év előrejelzése"}
+uj_ido <- as.numeric(time(ts(rep(NA_real_, h),
+                            start=c(prognozis$EV[1], prognozis$NEGYEDEV[1]),
+                            frequency=4)))
+megfigyelt_ido <- as.numeric(time(aruszall))
+ytart <- range(c(as.numeric(aruszall), prognozis$Also_95,
+                 prognozis$Felso_95, prognozis$Exponencialis), finite=TRUE)
+plot(megfigyelt_ido, as.numeric(aruszall), type="n", xlim=range(c(megfigyelt_ido, uj_ido)),
+     ylim=ytart, xlab="Év", ylab="Áruszállítás",
+     main="Vasúti áruszállítás – hosszú távú előrejelzés")
+polygon(c(uj_ido, rev(uj_ido)),
+        c(prognozis$Also_95, rev(prognozis$Felso_95)),
+        col="grey88", border=NA)
+lines(megfigyelt_ido, as.numeric(aruszall), col="black", lwd=2)
+lines(uj_ido, prognozis$Csillapitott, col="royalblue3", lwd=2)
+lines(uj_ido, prognozis$Exponencialis, col="firebrick3", lty=2, lwd=2)
+legend("topright", bty="n", c("Tényadat", "Csillapított trend", "Exponenciális trend", "95%-os sáv"),
+       col=c("black", "royalblue3", "firebrick3", "grey70"),
+       lty=c(1, 1, 2, 1), lwd=c(2, 2, 2, 7))
+grid()
+```
+
+# Érzékenység a kiugró értékre
+
+Mivel 1993 első negyedévében különösen alacsony érték szerepel, megvizsgálom, hogy egy egyszerű exponenciális trend hogyan változna, **ha csak az érzékenységvizsgálat kedvéért kihagynám** ezt az egy megfigyelést. Ez nem az adatok javítása és nem a főmodell helyettesítése: azt szemlélteti, hogy mennyire befolyásolhat egyetlen adat egy hosszú távú előrejelzést.
+
+```{r erzekenyseg}
+min_hely <- which.min(adat$ARUSZALL)
+exp_min_nelkul <- lm(log(ARUSZALL) ~ t + negyedev,
+                     data=adat[-min_hely, ])
+prog_nelkul <- exp(predict(exp_min_nelkul, newdata=uj_adat))
+ellenorzo_indexek <- c(4, 20, 40)
+erzekeny <- data.frame(
+  EV=prognozis$EV[ellenorzo_indexek],
+  Negyedev=prognozis$NEGYEDEV[ellenorzo_indexek],
+  Eredeti_regresszio=round(prognozis$Exponencialis[ellenorzo_indexek], 1),
+  Egy_minimum_nelkul=round(as.numeric(prog_nelkul[ellenorzo_indexek]), 1)
+)
+knitr::kable(erzekeny,
+             caption="Az egyetlen minimum hatása a hosszú távú exponenciális trendbecslésre")
+```
+
+# A modell ellenőrzése
+
+A csillapított modellnél a maradékok autokorrelációját vizsgálom. A szezonális felbontás és a trend eltávolítása önmagában **nem bizonyítja**, hogy a maradékok függetlenek.
+
+```{r diagnosztika, fig.cap="A csillapított trendmodell maradékai és autokorrelációja"}
+maradek <- vegso$maradek[is.finite(vegso$maradek)]
+par_regi <- par(mfrow=c(1, 2))
+plot(maradek, type="b", pch=16, main="Modellmaradékok", xlab="Negyedév", ylab="Hiba (log skála)")
+acf(maradek, lag.max=8, main="Maradékok ACF-je")
+par(par_regi)
+ljung <- Box.test(maradek, lag=4, type="Ljung-Box")
+knitr::kable(data.frame(Probateszt="Ljung–Box (4 késleltetés)",
+                         p_ertek=round(ljung$p.value, 4)),
+             caption="A maradékok autokorrelációjának ellenőrzése")
+```
+
+```{r kovetkeztetes, results='asis', echo=FALSE}
+if (ljung$p.value < 0.05) {
+  cat("**A maradékoknál még kimutatható autokorreláció** (p < 0,05). Ez korlátozza a modell megbízhatóságát.\n\n")
+} else {
+  cat("A Ljung–Box-próba nem jelez szignifikáns maradék-autokorrelációt 5%-on. Ez **nem bizonyítja** a tökéletes modellilleszkedést.\n\n")
+}
+cat("A kevés megfigyelés és a feltűnő 1993. I. negyedéves adat miatt a távoli előrejelzést csak feltételes forgatókönyvként értelmezem.\n")
+```
+
+# Összegzés
+
+Az ötéves negyedéves adatsor alapján a szezonalitás elkülöníthető, és több trendmodell összevethető. **Hosszú távra a logaritmikus, csillapított trendű, szezonálisan korrigált modellt választom**, mert pozitív becslést ad, és a csökkenő trend idővel ellaposodhat. Az exponenciális regresszió is pozitív értékeket ad, de állandó százalékos csökkenést feltételez, ami hosszú távon könnyen túlzott lehet. A rendelkezésre álló öt évből azonban egyik modell hosszú távú pontossága sem igazolható biztosan; ehhez több év és későbbi tényadatok kellenének.

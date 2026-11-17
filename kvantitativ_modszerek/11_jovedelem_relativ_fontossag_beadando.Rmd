@@ -1,0 +1,104 @@
+---
+title: "11. beadandó – A jövedelem tényezői és relatív fontosságuk"
+output:
+  html_document:
+    toc: true
+    number_sections: true
+    self_contained: true
+---
+
+**Feladat:** Határozza meg, mely tényezők befolyásolják a jövedelmet, és számítsa ki az egyes tényezők relatív fontosságát!
+
+# 1. Adatok betöltése
+
+```{r setup, message=FALSE, warning=FALSE}
+library(foreign)
+library(knitr)
+library(car)
+library(relaimpo)
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 7, fig.height = 4.5)
+```
+
+```{r adatok}
+adat <- read.spss("fojov.sav", to.data.frame = TRUE,
+                  use.value.labels = FALSE)
+names(adat) <- tolower(names(adat))
+# A jövedelem 0 és 999 értéke az SPSS-fájl hiányzó kódja.
+adat$fojov[adat$fojov %in% c(0, 999)] <- NA
+adat <- na.omit(adat[, c("fojov", "neme", "kor", "iskoszt",
+                          "teltip", "fogl4")])
+cat("Az elemzés elemszáma:", nrow(adat), "\n")
+kable(head(adat, 10))
+```
+
+A függő változó a főállásból származó havi nettó jövedelem (ezer Ft). A magyarázó változók a nem, az életkor, az elvégzett iskolai osztályok száma, a településtípus és a foglalkozási csoport. A `befisk` változót nem vonom be külön, mert szintén az iskolázottságot méri.
+
+# 2. Többváltozós regresszió
+
+```{r regresszio}
+modell <- lm(fojov ~ neme + kor + iskoszt + teltip + fogl4,
+             data = adat)
+summary(modell)
+```
+
+```{r egyutthatok}
+becsles <- coef(summary(modell))
+tabla <- data.frame(
+  Valtozo = rownames(becsles),
+  Egyutthato = becsles[, "Estimate"],
+  p_ertek = becsles[, "Pr(>|t|)"], row.names = NULL
+)
+kable(tabla, digits = 4,
+      col.names = c("Változó", "Becsült együttható", "p-érték"))
+```
+
+A modell determinációs együtthatója **`r round(100 * summary(modell)$r.squared, 1)`%**. A táblázatban a 0,05-nél kisebb p-értékű változókat tekintem statisztikailag szignifikánsnak. A `neme` kódolása 1 = férfi, 2 = nő; a településtípus és a foglalkozás sorrendi kódjainál az együtthatók elsősorban a kapcsolat irányát mutatják. Az eredmények megfigyelt összefüggéseket jelentenek, nem bizonyított oksági hatást.
+
+# 3. Az alkalmazási feltételek rövid ellenőrzése
+
+Az órai regressziós anyagban szereplő Shapiro–Wilk-próbát, VIF-mutatót és reziduumábrákat használom.
+
+```{r feltetelek}
+shapiro.test(resid(modell))
+car::vif(modell)
+cor(adat$iskoszt, adat$fogl4)
+```
+
+```{r reziduumabrak, fig.width=9, fig.height=4}
+par(mfrow = c(1, 2))
+plot(fitted(modell), resid(modell), pch = 19, cex = 0.5,
+     xlab = "Becsült jövedelem", ylab = "Reziduum", main = "Reziduumok")
+abline(h = 0, lty = 2)
+qqnorm(resid(modell), pch = 19, cex = 0.5,
+       main = "Normalitás: Q–Q ábra")
+qqline(resid(modell))
+par(mfrow = c(1, 1))
+```
+
+A feltételvizsgálatok alapján a lineáris regresszió eredményeit – különösen a szignifikanciapróbákat – a jövedelem jobbra ferde eloszlása miatt óvatosan értelmezem. A VIF-ek az iskolázottság és a foglalkozás közös információtartalmára is rámutathatnak.
+
+# 4. A tényezők relatív fontossága
+
+A **relatív fontosságot az LMG-módszerrel** számítom. Ez azt vizsgálja, hogy a változók átlagosan mennyivel növelik az R-négyzetet a különböző belépési sorrendekben. Így az egymással korreláló magyarázó változók közös magyarázóerejét is figyelembe veszi.
+
+```{r relativ_fontossag}
+rel <- relaimpo::calc.relimp(modell, type = "lmg", rela = TRUE)
+fontossag <- sort(rel$lmg, decreasing = TRUE)
+font_tabla <- data.frame(
+  Tenyezo = names(fontossag),
+  Relativ_fontossag_szazalek = 100 * as.numeric(fontossag),
+  Hozzajarulas_R2 = as.numeric(fontossag) * summary(modell)$r.squared
+)
+kable(font_tabla, digits = 3,
+      col.names = c("Tényező", "Relatív fontosság (%)", "Hozzájárulás az R²-hez"))
+```
+
+```{r fontossagi_abra, fig.height=4.5}
+barplot(100 * fontossag, las = 2, ylab = "Relatív fontosság (%)",
+        main = "A magyarázó változók relatív fontossága")
+```
+
+# 5. Összegzés
+
+A modell összesen a jövedelem mintabeli eltéréseinek **`r round(100 * summary(modell)$r.squared, 1)`%-át** magyarázza. Ezen a megmagyarázott részen belül a legnagyobb relatív hozzájárulása a **`r names(fontossag)[1]`** változónak van (**`r round(100 * fontossag[1], 1)`%**). Fontos, hogy ez a százalék **nem a teljes jövedelmi szóródásból**, hanem a modell által megmagyarázott részből számított arány. Az iskolázottság és a foglalkozás egymás közötti korrelációja miatt a relatív fontosság pontosabb összehasonlítást ad, mint az együtthatók nagyságának egyszerű sorba rendezése.

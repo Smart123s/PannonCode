@@ -1,0 +1,415 @@
+---
+title: "Modellredukció - Főkomponens elemzés"
+author: "Kosztyán Zsolt Tibor"
+output:
+  html_document:
+    fig_caption: yes
+    highlight: haddock
+    theme: lumen
+    toc: yes
+    number_sections: true
+    toc_float:
+      collapsed: no
+  html_notebook:
+    fig_caption: yes
+    highlight: haddock
+    theme: lumen
+    toc: yes
+    number_sections: true
+    toc_float:
+      collapsed: no
+  pdf_document:
+    keep_tex: yes
+    latex_engine: lualatex
+    toc: yes
+    number_sections: true
+  word_document:
+    toc: yes
+---
+
+**Feladat: Főkomponens-elemzés segítségével, határozza meg, hogy a szabadságvágy mely indikátorokkal jellemezhető!**
+
+Mukamenet:
+
+1. Szükséges függvénykönyvtárak betöltése
+2. Adatok betöltése
+3. Főkomponens-elemzés
+  + Alkalmazhatósági vizsgálat - KMO
+  + Kommunalitások vizsgálata
+  + Végső modell kirajzolása
+
+A modellredukció célja, hogy az eredeti adathalmaz változóiból, melyek egymással is összefüggenek:
+
+1. meghatározzuk azokat a látens változókat, amelyek meghúzódnak az eredeti változók mögött;
+2. meghatározzuk, hogy mely változók tartoznak az adott látens változókhoz.
+
+Az első cél teljesülése során, elvárjuk, hogy
+a.) a látens változók száma lehetőleg alacsonyabb legyen, mint az eredeti változók száma. Ezt mérjük a variancia-hányaddal, amely az információ megörzését jellemzi. Számítása pedig úgy értendő, hogy az eredeti varianciák hány %-át őrzi meg, ha $n$ változó helyett $l$ látens változóval jellemezzük az adatokat.
+b.) a látens változók a magyarázó-erejük alapján sorbarendezhetők legyenek, ahol az első látens változó variancia-hányada a legmagasabb, a másodiké a második legmagasabb, és így tovább.
+
+A második cél tekintetében pedig elvárjuk, hogy egy változó esetén egyértelműen el lehessen dönteni, hogy az adott változó melyik látens változóhoz tartozik. 
+
+Ez utóbbi kritérium teljesülése másképpen valósul meg a főkomponens-, illetve faktorelemzés esetén. Főkomponens-elemzés esetén látens változókként előre meghatározzuk, hogy mely változók tartoznak az adott látens változóhoz. Vagyis *a látens változó interpretálása már a főkomponens-elemzés előtt megtörténik*, ahogyan a jelenlegi feladatban is, a szabadságvágy az a látens változó, amit keresünk a változók mögött. A *faktorelemzésnél az interpretálás attól függ, hogy mely változó korrelál a látens változóval*, ekkor viszont olyan változókat, amelyek kettő, vagy több változóval is korrelálnak (ún. *közös indikátorok*), nem engedünk meg.
+
+Így a főkomponens- és a faktorelemzés között két számottevő különbséget kell megemlítenünk.
+
+1. Az interpretálás a főkomponens-elemzést megelőzi, míg a faktorelemzés során az elemzés eredményeként értelmezzük a faktorokat, mint látens változókat, attől függően, hogy mely változó melyik látens változóhoz tartozik (azaz, melyikkel korrelál).
+2. A faktorelemzésnél nem engedünk meg közös indikátorokat, amelyek egynél több látens változóval is hasonlóan szorosan korrelálnak, míg főkomponens-elemzés során ez fel sem merül, hiszen erre a változók kiválasztása során ügyelünk. 
+
+
+Fontos megkülönböztetni a mérési skálákat, mert ez befolyásolja, hogy milyen többváltozós módszereket alkalmazhatunk a kapcsolatok vizsgálatára.
+
+Mérési szintek / mérési skálák
+
++ ***Kategorikus / alacsony mérési szintű***
+  - **Nominális:** Csak kategória, nincs a csoportok között értelmezhető művelet. Pl. nem, divízió, vállalati részleg, tanszék, kar stb.
+  - **Ordinális / sorrendi** A csoportok sorbarendezhetők. Pl. rangsorok, életkor kategóriák, jövedelmi kategóriák, általában a Likert skálán mért változók, stb.
++ ***Folytonos / magas mérési szintű***
+  - **Intervallum:** A sorrenden kívűl a különbségek is értelmezhető => számolható pl. átlag, szórás stb. Pl. intelligencia-hányados (spec. esetben a Likert skálák lásd: kutatásmódszertant).
+  - **Arány:** A rangsorolás és a különbségeken kívül értelmezhető az arány / szorzás is. Pl. jövedelem.
+
+**A főkomponens-elemzés alap esetben csak magas mérési szintű változók esetén alkalmazható!**
+
+# Szükséges függvénykönyvtárak beolvasása
+
+Csak akkor tudjuk a függvénykönyvtárakat használni, ha azokat be is olvassuk. A függvénykönvtárakat felinstallálni pl. az install.packages("psych") függvénnyel lehetséges.
+
+Ha több olyan függvénykönyvtár is létezik, amely ugyanazt a funkciót valósítja meg, akkor érdemes ezek közül a legegyszerűbbet, leggyorsabbat kiválasztani, ugyanakkor bizonyos funkciók vagy csak az egyik, vagy csak a másik csomagban elérhetők (lásd pl. FactoMineR vs. psych).
+
+```{r,warning=FALSE,message=FALSE}
+library(foreign) # SPSS állomány beolvasása
+library(knitr) # Adatok megjelenítése
+library(corrgram) # Korrelogram
+library(psych) # Főkomponens elemzés alapfüggvények
+library(FactoMineR) # Főkomponens elemzés további eljárások
+library(lavaan) # SEM modell számítása
+library(semPlot) # SEM modell kirajzolása
+library(Hmisc) # Változók elnevezése
+```
+
+# Adatok betöltése, kiíratásasa
+
+Interneten elérhető adatok közvetlenül is elérhetők nem kell őket előzetesen letölteni.
+
+```{r,warning=FALSE,message=FALSE}
+
+url <-"http://kmt.gtk.uni-pannon.hu/kzst/oktatas/km/examples/HUN/szabvagy.sav"
+f<-tempfile()
+download.file(url,f,mode="wb")
+
+# Alkalmazott opciók
+# to.data.frame = TRUE. Az eredmény data.frame típusú legyen
+# use.value.labels = FALSE. Csak számokkal dolgozunk
+data<-read.spss(f,to.data.frame = TRUE, use.value.labels = FALSE)
+```
+
+## Az első 10 elem megjelenítése
+```{r,warning=FALSE,message=FALSE}
+kable(head(data,n=10))
+```
+
+Változók mérési szintjei:
+
+A véleménykutatást 7 fokozatú Likert-skálán végezték el, ahol a válaszadónak arról kellett nyilatkoznia, hogy mennyire tartja az adott szabadságjogot fontosnak. 1=egyáltalán nem fontos, 7=nagyon fontos. Általában a Likert-skálán mért válaszok csak sorrendi típusú válaszoknak tekinthetők, főleg abban az esetben, ha az egyes kategóriákhoz értelmezés is társul pl. 2=kevésbé fontos,.., 6=inkább fontos. Ezt elkerülendő csak az első és utolsó kategóriát értelmezték, így nem vetődött fel az a probléma, hogy nem értelmezhető a kategóriák közötti különbség. Jelen feladatban éppen ezért ezt a skálát diszkrét intervallum skálának tekintjük, de megoldjuk úgy is, hogy a mérési szintek esetén csak sorrendi típusú kapcsolatot feltételezünk.
+
+
+**neme**, *Nem*, nominális (itt speciálisan dichotóm, bináris, vagy dummy változó, mert a példában csak két értéket vehet fel).
+
+**szulev**, *Születési idő utolsó két jegy*, intervallum .
+
+**isk**, *Iskolai végzettség*, ordinális, nem járt iskolába,.., egyetemi végzettség
+
+-- Likert skálán mért változók --
+
+**vallas**, *Vallásszabadság fontossága*, itt diszkrét intervallum, de általában a Likert-skála ordinális. Itt a hétfokozatú (fontossági) Likert-skála legkisebb és legnagyobb értéke van csak értelmezve: 1=egyáltalán nem fontos, 7=nagyon fontos. A közbenső értékek nincsenek értelmezve.
+
+**velemeny**, *Véleményszabadság fontossága*, itt diszkrét intervallum, de általában a Likert-skála ordinális. Itt a hétfokozatú (fontossági) Likert-skála legkisebb és legnagyobb értéke van csak értelmezve: 1=egyáltalán nem fontos, 7=nagyon fontos. A közbenső értékek nincsenek értelmezve.
+
+**orvosval**, *Szabad orvosválasztás fontossága*, itt diszkrét intervallum, de általában a Likert-skála ordinális. Itt a hétfokozatú (fontossági) Likert-skála legkisebb és legnagyobb értéke van csak értelmezve: 1=egyáltalán nem fontos, 7=nagyon fontos. A közbenső értékek nincsenek értelmezve.
+
+**sajto**, *Sajtószabadság fontossága*, itt diszkrét intervallum, de általában a Likert-skála ordinális. Itt a hétfokozatú (fontossági) Likert-skála legkisebb és legnagyobb értéke van csak értelmezve: 1=egyáltalán nem fontos, 7=nagyon fontos. A közbenső értékek nincsenek értelmezve.
+
+**partalak**, *Szabad pártalakítás fontossága*, itt diszkrét intervallum, de általában a Likert-skála ordinális. Itt a hétfokozatú (fontossági) Likert-skála legkisebb és legnagyobb értéke van csak értelmezve: 1=egyáltalán nem fontos, 7=nagyon fontos. A közbenső értékek nincsenek értelmezve.
+
+**szervala**, *Szabad szervezetalakítás fontossága*, itt diszkrét intervallum, de általában a Likert-skála ordinális. Itt a hétfokozatú (fontossági) Likert-skála legkisebb és legnagyobb értéke van csak értelmezve: 1=egyáltalán nem fontos, 7=nagyon fontos. A közbenső értékek nincsenek értelmezve.
+
+**tulajdon**, *Talajdonjoghoz kapcsolódó szabadságjogok fontossága*, itt diszkrét intervallum, de általában a Likert-skála ordinális. Itt a hétfokozatú (fontossági) Likert-skála legkisebb és legnagyobb értéke van csak értelmezve: 1=egyáltalán nem fontos, 7=nagyon fontos. A közbenső értékek nincsenek értelmezve.
+
+**utazas**, *Szabad utazás fontossága*, itt diszkrét intervallum, de általában a Likert-skála ordinális. Itt a hétfokozatú (fontossági) Likert-skála legkisebb és legnagyobb értéke van csak értelmezve: 1=egyáltalán nem fontos, 7=nagyon fontos. A közbenső értékek nincsenek értelmezve.
+
+**eletform**, *Szabad életforma megválasztásának fontossága*, itt diszkrét intervallum, de általában a Likert-skála ordinális. Itt a hétfokozatú (fontossági) Likert-skála legkisebb és legnagyobb értéke van csak értelmezve: 1=egyáltalán nem fontos, 7=nagyon fontos. A közbenső értékek nincsenek értelmezve.
+
+**vallalk**, *Szabad vállalkozás fontossága*, itt diszkrét intervallum, de általában a Likert-skála ordinális. Itt a hétfokozatú (fontossági) Likert-skála legkisebb és legnagyobb értéke van csak értelmezve: 1=egyáltalán nem fontos, 7=nagyon fontos. A közbenső értékek nincsenek értelmezve.
+
+**politika**, *Politikai szabadságjogok fontossága*, itt diszkrét intervallum, de általában a Likert-skála ordinális. Itt a hétfokozatú (fontossági) Likert-skála legkisebb és legnagyobb értéke van csak értelmezve: 1=egyáltalán nem fontos, 7=nagyon fontos. A közbenső értékek nincsenek értelmezve.
+
+# Főkomponens-elemzés elvégzése
+
+A főkomponens elemzést akkor célszerű alkalmazni, ha a változók, amelyek mögött meghúzódó látens változókat keressük, egymással is korrelálnak.
+
+Pearson korreláció esetén a bevont változóknak legalább intervallum-skálán mért változóknak kell lenni. Spearman és Kendall korreláció esetén pedig, legalább sorrendieknek.
+
+Az elemzés során most csak a véleményekkel kapcsolatos 11 kérdést vizsgáljuk. 
+
+```{r,warning=FALSE,message=FALSE}
+indicators<-data[,c("vallas","velemeny","orvosval","sajto","partalak","szervala","tulajdon","utazas","eletform","vallalk","politika")]
+```
+
+Később ezeket a változókat (indikátorokat) próbáljuk majd a főkomponens-elemzés segítségével  egyetlen *szabadságvágy* látens változóval leírni.
+
+## Változók közötti korreláció megjelenítése
+
+Érdemes Spearman és Kendall-féle korrelációval is meghatározni a korrelogrammot még akkor is, ha a Pearson-féle korreláció feltételei teljesülnek is. A korrelogram, nem csak kiszámítja a korrelációt, hanem úgy rendezi a változókat, hogy a magas korrelációval rendelkező változók egymás közelében legyenek. Ennek segítségével pedig a látens változók számának becsléséhez kapunk támpontot. 
+
+### Pearson-féle korrelogram
+```{r,warning=FALSE,message=FALSE}
+# Beállítások
+# lower.panel=panel.conf
+#Korrelációs és a korrelációra 
+#vonatkozó konfidencia-inttervallum #kirajzolása. 
+#Csak Pearson-féle korreláció esetén máködik!
+corrgram(indicators,lower.panel=panel.conf)
+```
+
+### Spearman-féle korrelogram
+```{r,warning=FALSE,message=FALSE}
+# Beállítások
+# lower.panel=panel.cor
+#Korrelációs értékek meghatározása.
+# cor.method="spearman" Spearman-féle korreláció
+corrgram(indicators,lower.panel=panel.cor,cor.method = "spearman")
+```
+
+### Kendall-féle korrelogram
+```{r,warning=FALSE,message=FALSE}
+# Beállítások
+# lower.panel=panel.cor
+#Korrelációs értékek meghatározása.
+# cor.method="kendall" Kendall-féle korreláció
+corrgram(indicators,lower.panel=panel.cor,cor.method = "kendall")
+```
+
+A háromféle korrelogram egybehangzóan azt mutatja, hogy az indikátorok között pozitív korreláció van. A legkevésbé a vallásszabadság és az orvosválasztás szabadsága korrelál a többi változóval. 
+
+A korrelogram nem mutat markánsan elkülönülő változó csoportokat, blokkokat.
+
+## Főkomponens-elemzés alkalmazhatóságának vizsgálata 
+
+Kaiser-Meyer-Olkin- (KMO) kritérium az egyik legfontosabb mérőszám annak megítélésében, hogy a változók mennyire alkalmasak a főkomponens- vagy faktoranalízisre. A KMO-érték az MSA értékek átlaga, ahol az MSA-értéke 0 és 1 között változhat, és azt mutatja meg, hogy az adott változó mennyire áll szoros kapcsolatban az összes többi változóval. Míg az MSA érték az egyes változókra vonatkozik, a KMO az összes változóra egyidejűleg. A KMO mutatószám jelentését a következőképpen ítélhetjük meg:
+
++ KMO $\geq$ 0,9 kiváló
++ KMO $\geq$ 0,8 nagyon jó
++ KMO $\geq$ 0,7 megfelelő
++ KMO $\geq$ 0,6 közepes
++ KMO $\geq$ 0,5 gyenge
++ KMO $<$ 0,5 elfogadhatatlan.
+
+A *KMO* függvény bemenete egy korrelációs mátrix. Korrelációs mátrixot csak akkor tudunk számolni, ha a hiányzó elemeket elhagyjuk az *na.omit* függvénnyel.
+
+Érdemes minden elemzést több korrelációs módszerre is elvégezni. Ezek a módszerek eredményei egyrészt egymást is validálják, ígí akkor is érdemes alkamazni őket, ha a lineáris korreláció feltételei teljesülnek. Másrészt, a nemparaméteres rangkorrelációs módszerek ordinális változók (pl. bármely nem diszkrét intervallum skálának tekinthető Likert-skálán mért változók) esetén is  használhatók.
+
+### Pearson-féle korreláció alapú KMO számítás
+```{r,warning=FALSE,message=FALSE}
+KMO(cor(na.omit(indicators)))
+```
+
+### Spearman-féle korreláció alapú KMO számítás
+```{r,warning=FALSE,message=FALSE}
+# Beállítás:
+# method="spearman" Spearman-féle korreláció
+KMO(cor(na.omit(indicators),method = "spearman"))
+```
+
+### Kendall-féle korreláció alapú KMO számítás
+```{r,warning=FALSE,message=FALSE}
+# Beállítás:
+# method="kendall" Kendall-féle korreláció
+KMO(cor(na.omit(indicators),method = "kendall"))
+```
+
+**Eredmény:** KMO értéke minden esetben magas, így nincs akadálya a korreláció-alapú modellredukcióknak.
+
+## Látens változók számának becslése
+
+A főkomponens-elemzés során fontos művelet a standardizálás. Ahol az eredeti változóból kivonjuk az átlagát és osztjuk a szórásával, a következőképpen:
+
+$$
+z_i=\frac{x_i-\overline{x}}{\sigma_x}
+$$
+
+ahol $z_i$ az $i$-edik standardizált értéke az eredeti $x$ változó $i$-edik értékének. $\overline{x}$ az $x$ változó átlaga, $\sigma_x$ az $x$ változó szórása.
+
+A főkomponens elemzés bár modell-redukcióként ismert, hiszen több indikátort próbálunk kevesebb látens változóval leírni, lényegében egy mátrixtransformációként is tekinthető, ahol a következő transzformációt végezzük el.
+
+$$
+\mathbf{Z}=\mathbf{PL}
+$$
+
+ahol $\mathbf{Z}$ az eredeti adattábla változóinak oszloponként számolt standardizált változata. A standardizált $\mathbf{P}$ mátrix a faktor (vagy itt főkomponens) szkór mátrixa. $\mathbf{L}$ a súlyozott faktormátrix, ahol $\mathbf{L}$ oszlopait úgy kapjuk, hogy megszorozzuk a megfelelő sajátértékek négyzetgyökével. A főkomponenseket a sajátértékek szerint sorbarendezve, az első főkomponens fog a legnagyobb sajátértékkel rendelkezni, a második a második legnagyobbal és így tovább. A sajátértékek arányosak lesznek a variancia-hányaddal.
+
+A látens változók számának becslésére számos módszer létezik. Lásd pl. [Wasim és Brereton (2014)](https://doi.org/10.1016/j.chemolab.2004.01.008). Ugyanakkor a gyakorlatban legtöbbszőr az ún. Kaiser kritériumot alkalmazzuk. Amely azt mondja, hogy addig érdemes egy látens változót meghagyni, amíg annak sajátértéke nagyobb, mint egy. Ekkor ugyanis a látens változó információ-tartalma nagyobb, mint az egyedi változóé.
+
+A Kaiser kritérium alkalmazásához egy ún. könyökdiagramot (scree-plot), használunk, amely megmutatja a főkomponensek/faktorok sajátértékeinek alakulását.
+
+Pearson korreláció esetén (alapértelmezés)
+```{r,warning=FALSE,message=FALSE}
+scree(indicators)
+```
+
+Fontos megjegyezni, hogy a függvény képes korrelációs mátrix alapján is megadni a könyökdiagramot, így pl. Spearman és Kendall korrelációra is meghatározható a könyökdiagram.
+
+Rangkorrelációk esetén
+```{r,warning=FALSE,message=FALSE}
+scree(cor(na.omit(indicators),method="spearman"))
+scree(cor(na.omit(indicators),method="kendall"))
+```
+
+Az eredmények azt mutatják, hogy főkomponens elemzés esetén maximum kettő, míg faktorelemzés esetén inkább egy látens változó alkalmazása ajánlatos.
+
+Azt azomban, hogy végül hány látens változót használunk, az határozza meg, hogy hogyan tudjuk őket értelmezni. A főkomponens-elemzés során az értelmezés megelőzi az elemzést. Vagyis itt feltételezzük, hogy ez a 11 indikátor jellemzi az általános szabadságvágyat.
+
+## Releváns változók megtalálása
+
+Kiindulásképpen 11 indikátort tekintünk. Amelyik nem illeszkedik a látens változóra azt elhagyjuk a modellből. Az illeszkedést a kommunalitásokkal vizsgáljuk, ami a legnagyobb korreláció-négyzetet adja meg a látens változók és az adott változó között. Ha csak egy látens változónk van, akkor ez a kommunalitás az adott változó és a látens változó közötti korreláció négyzet lesz. Amennyiben az az érték 0,25 alatt van, vagyis a korreláció abszolút értéke 0,5 alatt van, akkor az adott változó nem illeszkedik a látens változóra. Másképpen fogalmazva, a látens változó nem jellemzi az adott változót. A 0,25-ös érték azért indokolható, mert az illeszkedésnél elvárjuk a szoros korrelációt. Fontos megjegyezni, hogy nagy elemszámok esetén, az esetleges kiugró elemek miatt kritérium lazítható, de minden esetben indoklást igényel.
+
+A látens változóra illeszkedő indikátorok megtalálásánál, először mindig meghatározzuk az indikátorokat, ezután újra kiszámítjuk az alkalmazhatóságot mérő KMO mérőszámot, majd kiszámítjuk a kommunalitásokat. Ezután felrajzoljuk az ún. biplot diagramot, ebben az esetben a PCA függvénnyel. Ugyanis egy alacsony kommunalitás nem azt jelenti, hogy egy változó ne lenne fontos. Csak azt, hogy a látens változó azt nem jellemezi. Lehet, hogy egy másik, változó jellemezné, ha ilyet bevonnánk a modellbe. Éppen ezért kell megvizsgálni azt is, hogy egy adott változó kommunalitása miért alacsony. Miért nem releváns az adott látens változó szempontjából.
+
+```{r,warning=FALSE,message=FALSE}
+indicators<-data[,c("vallas","velemeny","orvosval","sajto","partalak","szervala","tulajdon","utazas","eletform","vallalk","politika")]
+KMO(indicators) # KMO kiszámítása
+# Főkomponens-elemzés.
+# Alapértelmezés szerint egy látens változó keresése (nfactors=1)
+fit<-principal(indicators) 
+fit$communality # Kommunalitások kiíratása
+PCA(indicators) # Biplot ábra felrajzolása
+```
+Mivel az indikátorokon nem változtattunk, ezért a KMO értéke sem változott. A kommunalitások közül egyedül a vallásszabadság fontosságának kommunalitása alacsonyabb, mint 0,25. A következő futtatásban ezt a változót kihagyjuk az indikátorok közül. A faktorábra azt mutatja, hogy két változó (a vallásszabadság és az orvosválasztás szabadsága) inkább egy másik látens változóra illeszkedik, ezért lehet a kommunalitásuk alacsony. Egy látens változóval a magyarázott variancia-hányad 47,35%, ami nagyon alacsony. Általában a Kaiser kritérium mellett a variancia-hányadot is érdemes vizsgálni. Általában 50%-ot, illetve szigorúbb esetben 60%-ot írunk elő. Ha a variancia-hányad alacsony, akkor ez azt jelenti, hogy a látens változó nem jellemzi megfelelően az eredeti változókat. Ebből adódóan két út áll előttünk. Az egyik lehetőség, hogy az alacsony kommunalitású változókat elhagyjuk a modellből. Kevesebb változó esetén a megőrzőtt variancia-hányad is magasabb lesz. Most ezt az utat fogjuk járni. A másik út, hogy több látens változót fogunk meghatározni. Ezt is kétféleképpen tehetjük. Vagy előre mi választjuk ki azokat a változócsoportokat, amelyekre egy-egy főkomponenst keresünk, vagy a faktorelemzés segítségével meghatározzuk, hogy mely változók tartoznak egy-egy látens változóhoz. Ezzel a későbbiekben foglalkozunk.
+
+### Változók elhagyása a modellből
+
+Amennyiben vannak olyan változók, amelynek kommunalitása kisebb, mint 0,25, akkor azok közül a legkisebb komunalitásútól kell először megszabadulni. Fontos, hogy egyszerre mindig csak egy változót vegyünk ki a változók közül, hiszen minden futtatásnál minden változó kommunalitása változni fog. Gondoljuk ugyanis meg, hogy kezdetben 11 dimenzióból képeztünk le egy dimenzióba (11 indikátor segítségével szerettünk volna egy látens változót meghatározni), ha ebből a vallásszabadság fontosságát kivesszük, akkor 10 dimenziót képezünk le egy dimenzióba, vagy másképp fogalmazva 10 indikátort szeretnénk egy látens változóval jellemezni.
+
+```{r,warning=FALSE,message=FALSE}
+indicators<-data[,c("velemeny","orvosval","sajto","partalak","szervala","tulajdon","utazas","eletform","vallalk","politika")]
+KMO(indicators) # KMO kiszámítása
+# Főkomponens-elemzés.
+# Alapértelmezés szerint egy látens változó keresése (nfactors=1)
+fit<-principal(indicators) 
+fit$communality # Kommunalitások kiíratása
+PCA(indicators) # Biplot ábra felrajzolása
+```
+Ebben az esetben már a szabad orvosválasztás fontosságának kommunalitása is 0,25 alatt van, így ezt az indikátort is el kell hagyni a modellből.
+
+```{r,warning=FALSE,message=FALSE}
+indicators<-data[,c("velemeny","sajto","partalak","szervala","tulajdon","utazas","eletform","vallalk","politika")]
+KMO(indicators) # KMO kiszámítása
+# Főkomponens-elemzés.
+# Alapértelmezés szerint egy látens változó keresése (nfactors=1)
+fit<-principal(indicators) 
+fit$communality # Kommunalitások kiíratása
+PCA(indicators) # Biplot ábra felrajzolása
+```
+A fennmaradó 9 indikátor esetén már a kommunalitások magasabbak, mint 0,25, így a főkomponens már elfogadható. Az főkomponens szkór értékei visszaírhatók az adattáblába.
+
+## Modell kirajzolása
+
+```{r,warning=FALSE,message=FALSE}
+model<-'# Főkomponens
+        szabjog_PCA=~velemeny+sajto+partalak+szervala+tulajdon+utazas+eletform+vallalk+politika'
+SEM<-sem(model, data)
+semPaths(SEM,"std",residuals = FALSE,style = "lisrel",rotation = 2)
+```
+
+A látens változó neve ebben az esetben szabjog_PCA, ahol a PCA-val jelöljük, hogy a látens változónk egy főkomponens. Az új változó definiálása a '=~' szimbólummal történik. Jelölése az ábrán kör, míg az indikátoroké téglalap.
+
+## Eredmény kiíratása az adattáblába
+
+```{r,warning=FALSE,message=FALSE}
+data$szabjog_PCA<-fit$scores
+label(data$szabjog_PCA)<-"Szabadságjogok fontossága"
+kable(head(data,n=10))
+```
+### Rangkorreláció alapú változó szelekció
+
+Ugyanez az elemzés rangkorreláció-alapon is elvégezhető, melynek előnye, hogy a módszer akkor is használható, ha az indikátorok csak sorrendi változóknak tekinthetők. A módszert ugyanakkor abban az esetben is érdemes elvégezni, ha a lineáris korreláció feltételei teljesülnek, mert a rangkorrelációk nemlineáris kapcsolatokat is detektálnak.
+
+#### PCA Spearman-féle rangkorrelációs mátrixon
+
+Ebben az esetben korrelációs mátrixból számítjuk a főkomponenseket. Ugyanakkor ebben az esetben nem tudjuk elmenteni a szkórokat.
+
+```{r,warning=FALSE,message=FALSE}
+indicators<-data[,c("vallas","velemeny","orvosval","sajto","partalak","szervala","tulajdon","utazas","eletform","vallalk","politika")]
+covmtx<-cor(na.omit(indicators),method = "spearman")
+KMO(covmtx) # KMO kiszámítása
+# Főkomponens-elemzés.
+# Alapértelmezés szerint egy látens változó keresése (nfactors=1)
+# Beállítások: principal
+# covar=TRUE korrelációs mátrixból számoljon, ne az adattáblából
+fit<-principal(covmtx,covar = TRUE) 
+fit$communality # Kommunalitások kiíratása
+```
+A következőképpen jelöljük, ha egy változó az alacsony kommunalitás miatt kikerül a modellből.
+
+vallas=>
+
+```{r,warning=FALSE,message=FALSE}
+indicators<-data[,c("velemeny","orvosval","sajto","partalak","szervala","tulajdon","utazas","eletform","vallalk","politika")]
+covmtx<-cor(na.omit(indicators),method = "spearman")
+KMO(covmtx) # KMO kiszámítása
+# Főkomponens-elemzés.
+# Alapértelmezés szerint egy látens változó keresése (nfactors=1)
+# Beállítások: principal
+# covar=TRUE korrelációs mátrixból számoljon, ne az adattáblából
+fit<-principal(covmtx,covar = TRUE) 
+fit$communality # Kommunalitások kiíratása
+```
+Amint látható, ebben az esetben a szabad orvosválasztás fontosságának kommunalitása már 0,25 felett van 10 indikátorra.
+
+#### Kendall-féle rangkorreláció alapú PCA
+
+```{r,warning=FALSE,message=FALSE}
+indicators<-data[,c("vallas","velemeny","orvosval","sajto","partalak","szervala","tulajdon","utazas","eletform","vallalk","politika")]
+covmtx<-cor(na.omit(indicators),method = "kendall")
+KMO(covmtx) # KMO kiszámítása
+# Főkomponens-elemzés.
+# Alapértelmezés szerint egy látens változó keresése (nfactors=1)
+# Beállítások: principal
+# covar=TRUE korrelációs mátrixból számoljon, ne az adattáblából
+fit<-principal(covmtx,covar = TRUE) 
+fit$communality # Kommunalitások kiíratása
+```
+
+vallas=>
+
+```{r,warning=FALSE,message=FALSE}
+indicators<-data[,c("velemeny","orvosval","sajto","partalak","szervala","tulajdon","utazas","eletform","vallalk","politika")]
+covmtx<-cor(na.omit(indicators),method = "kendall")
+KMO(covmtx) # KMO kiszámítása
+# Főkomponens-elemzés.
+# Alapértelmezés szerint egy látens változó keresése (nfactors=1)
+# Beállítások: principal
+# covar=TRUE korrelációs mátrixból számoljon, ne az adattáblából
+fit<-principal(covmtx,covar = TRUE) 
+fit$communality # Kommunalitások kiíratása
+```
+
+Ebben az esetben is az orvosválasztás szabadságának kommunalitása magasabb, mint 0,25, így a szabadságvágy a vallásszabadság fontosságán kívül valamennyi változót jellemzi.
+
+**Összefoglalás:** *Főkomponens elemzés segítségével meghatározható a szabadságvágyra vonatkozó látens változó, amely lineáris modell feltételeinek teljesülése esetén 9, míg sorrendi skálákat feltételezve a vallásszabadság fontosságát kivéve valamennyi indikátort jellemzi.*
+
+**Szorgalmi házi feladat** Határozza meg, hogy a demográfiai változókkal milyen kapcsolatban van szabadságvágy, mint látens változó! Értelmezze az eredményeket! A magyarázó és magyarázott változók közötti kapcsolatok vizsgálatára keresse meg a leginkább alkalmas eljárást! Indokolja választását!
+
+# Alklamazott programcsomagok hivatkozásai
+
+```{r,warning=FALSE,message=FALSE}
+print(citation("base"),bibtex=FALSE)
+print(citation("foreign"),bibtex=FALSE)
+print(citation("corrgram"),bibtex=FALSE)
+print(citation("knitr"),bibtex=FALSE)
+print(citation("psych"),bibtex=FALSE)
+print(citation("FactoMineR"),bibtex=FALSE)
+print(citation("lavaan"),bibtex=FALSE)
+print(citation("semPlot"),bibtex=FALSE)
+print(citation("Hmisc"),bibtex=FALSE)
+```
+

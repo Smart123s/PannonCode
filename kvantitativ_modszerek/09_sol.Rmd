@@ -1,0 +1,369 @@
+---
+title: "Komplex modellek - útelemzés"
+author: "Kosztyán Zsolt Tibor"
+output:
+  html_document:
+    fig_caption: yes
+    highlight: haddock
+    theme: lumen
+    toc: yes
+    number_sections: true
+    toc_float:
+      collapsed: no
+  html_notebook:
+    fig_caption: yes
+    highlight: haddock
+    theme: lumen
+    toc: yes
+    number_sections: true
+    toc_float:
+      collapsed: no
+  pdf_document:
+    keep_tex: yes
+    latex_engine: lualatex
+    toc: yes
+    number_sections: true
+  word_document:
+    toc: yes
+---
+
+**Feladat: Útelemzés segítségével határozza meg, hogy az iskolai végzettséget mennyiben befolyásolják közvetlenül, illetve közvetve a szülők, illetve a nagyszülők iskolai végzettsége.**
+
+Mukamenet:
+
+1. Szükséges függvénykönyvtárak betöltése
+2. Adatok betöltése
+3. Megoldás struktúramodellek segítségével
+4. Megoldás rekurzív lineáris regresszióval
+
+
+Az útelemzés célja, hogy segítségével a közvetlen és közvetett hatásokat is meg tudjuk határozni. Ehhez többszörös összefüggéseket (pl. többszörös, rekurzív regressziót) alkalmazunk.
+
+A kapcsolatok vizsgálatánál mindig csak közvetlen kapcsolatokat mérünk. A közvetett kapcsolatokat a közvetlen kapcsolatok útvonala adja meg.
+
+
+Mérési szintek / mérési skálák
+
++ ***Kategorikus / alacsony mérési szintű***
+  - **Nominális:** Csak kategória, nincs a csoportok között értelmezhető művelet. Pl. nem, divízió, vállalati részleg, tanszék, kar stb.
+  - **Ordinális / sorrendi** A csoportok sorbarendezhetők. Pl. rangsorok, életkor kategóriák, jövedelmi kategóriák, általában a Likert skálán mért változók, stb.
++ ***Folytonos / magas mérési szintű***
+  - **Intervallum:** A sorrenden kívűl a különbségek is értelmezhető => számolható pl. átlag, szórás stb. Pl. intelligencia-hányados (spec. esetben a Likert skálák lásd: kutatásmódszertant).
+  - **Arány:** A rangsorolás és a különbségeken kívül értelmezhető az arány / szorzás is. Pl. jövedelem.
+
+**Az útelemzés alkalmazási feltételei az alkalmazott kapcsolatvizsgálat feltételeire vezethetők vissza.**
+
+# Szükséges függvénykönyvtárak beolvasása
+
+Csak akkor tudjuk a függvénykönyvtárakat használni, ha azokat be is olvassuk. A függvénykönvtárakat felinstallálni pl. az install.packages("foreign") függvénnyel lehetséges.
+
+Ha több olyan függvénykönyvtár is létezik, amely ugyanazt a funkciót valósítja meg, akkor érdemes ezek közül a legegyszerűbbet, leggyorsabbat kiválasztani, ugyanakkor bizonyos funkciók vagy csak az egyik, vagy csak a másik csomagban elérhetők.
+
+```{r,warning=FALSE,message=FALSE}
+library(foreign) # SPSS állomány beolvasása
+library(knitr) # Adatok megjelenítése
+library(lm.beta) # Standardizált együtthatók a modellek összehasonlítása érdekében
+library(lavaan) # SEM modell számítása
+library(semPlot) # SEM modell kirajzolása
+library(car) # VIF mutató számítása
+library(gvlma) # Homgenitás számítása
+```
+
+# Adatok betöltése, kiíratásasa
+
+Interneten elérhető adatok közvetlenül is elérhetők nem kell őket előzetesen letölteni.
+
+```{r,warning=FALSE,message=FALSE}
+
+url <-"http://kmt.gtk.uni-pannon.hu/kzst/oktatas/km/examples/HUN/iskola.sav"
+f<-tempfile()
+download.file(url,f,mode="wb")
+
+# Alkalmazott opciók
+# to.data.frame = TRUE. Az eredmény data.frame típusú legyen
+# use.value.labels = FALSE. Csak számokkal dolgozunk
+data<-read.spss(f,to.data.frame = TRUE, use.value.labels = FALSE)
+```
+
+## Az első 10 elem megjelenítése
+```{r,warning=FALSE,message=FALSE}
+kable(head(data,n=10))
+```
+
+Változók mérési szintjei:
+
+A kérdőívben az iskolázottságot vizsgálták. Az elvégzett osztályok számát határozták meg egy 0-17 diszkrét intervallum skálán. A felmérésben a szülő iskalai végzettsége alapján adták meg az elvégzett osztályai számát (szuloszt). Ugyanígy őt kérdezték meg az apja (naposzt), anyja (nanyoszt) és a lgalább a 24. életévét betöltött elsőszülött gyermeke iskolai végzettségéről (gyeroszt). Így végül négy diszkrét intervallumskálán mért változót kaptunk, ahol a válaszadók 1068-an voltak. 
+
+# Útelemzés, mint struktúramodell
+
+Struktúramodellel komplex modellek is, így összetett regressziós modellek is megadhatók. A modell felépítéséhez meg kell határoznunk, hogy mely változókat választunk magyarázott és magyarázó változóknak. Fontos megjegyezni, hogy a regressziós modell önmagában nem nem használható ok-okozati viszony meghatározására. Ehhez csak idősoros, vagy panelvizsgálatok szolgáltatnak elegendő információt. Ugyanakkor nagyon sokszor, főleg útmodell esetében feltételezzük az ok-okozati viszonyt, hiszen ez az, ami az útmodellben az elemzés irányát (magyarázó változó => magyarázott változó) is megadja.
+
+Ok-okozati vizsgálatok során, amennyiben nem állnak rendelkezésre idősoros adatok a következő kérdéseket vizsgáljuk:
+
+1. Az ok időben megelőzi-e az okozatot?
+2. Felcserélhetők-e az okok és az okozatok? Így vajon értelemes modellt kapnánk-e?
+3. Logikailag alátámasztható-e az ok-okozati viszony?
+
+Ebben az esetben a szülőt kérdezték meg, ahol feltételezhető, hogy először a nagypapa, utána a nagymama végezte el az iskolát (általában a féfiak idősebbek a házasságokban, így az iskolai végzettséget is nagy valószínűséggel előbb megszerezték), aztán a szülő, végül pedig az első szülött gyermek. Ugyan kivételek lehetnek, de átlagban ez az időbeliség teljesülhet (1). Logikailag kevés példa található (igaz van ilyen kivétel), ahol a szülő, vagy unoka iskolai végzettségét megirigyelve a nagyszülő is folytatja a tanulmányait (2), vagyis lehet értelme a megfordításnak, de kevésbé valószínű. Korábbi kutatások alátámasztják, hogy az iskolázottságot nagy mértékben befolyásolja a szülő iskolázottsága (3). Éppen ezért ebben az esetben az ok-okozati modell is feltételezhető.
+
+Ezek alapján az alábbi modelleket vizsgáljuk:
+
+$$
+gyeroszt\sim naposzt+nanyoszt+szuloszt\\
+szuloszt\sim naposzt+nanyoszt\\
+nanyoszt\sim naposzt
+$$
+Az első összefüggésnél feltételezzük, hogy az elsőszülött gyermek iskolai végzettségére mind a szülő, mind pedig a nagyszülők iskolai végzettsége közvetlenül hat.
+
+A második üsszefüggésnél feltételezzük, hogy a szülők iskolai végezttségét a nagyszülők iskolai végzettsége befolyásolja közvetlenül. Ugyanakkor vegyük észre, hogy az első összefüggés még a szülők, nagyszülők iskolai végzettségét független változókként tekintette, míg a másodikban a szülő iskolai végzettségét a nagyszülő iskolai végzettségével magyarázzuk. Így lényegében a szülő iskolai végzettsége és a nagyszülő iskolai végzettsége közötti multikollinearitást úgy kezeljük, hogy a közvetett és közvetlen kapcsolatokat is bevesszük a struktúra modellbe.
+
+A harmadik összefüggésnél a korábbi összefüggésekben függetlennek tekintett nagypapa és nagymama iskolai végzettsége között keresünk összefüggést. Vegyük észre, hogy e három összefügés alapján az elsőszülött iskolai végzettsége nem csak közvetlenül, hanem közvetve a szülők iskolai végzettségén keresztül is hat. Lényegében így alakulnak ki az utak, amelyeket elemzünk.
+
+## Struktúra modell megadása és kirajzolása
+
+A regresszión alapuló útmodell közvetlen és közvetett kapcsolatokat is megad. A közvetett kapcsolatok a közvetlen kapcsolatok szorzatai lesznek. Lásd az alábbi levezetést, ahol az unoka iskolázottságára ható közvetett és közvetlen tényezők meghatározása a cél:
+
+$$
+\begin{array}{cr}
+gyeroszt=\beta_0+\beta_1szuloszt+\beta_2nanyoszt+\beta_3naposzt+u_1 & (1)\\
+szuloszt=\gamma_0+\gamma_1nanyoszt+\gamma_2naposzt+u_2 & (2)\\
+nanyoszt=\delta_0+\delta_1naposzt+u_3 & (3)
+\end{array}
+$$
+
+
+Behelyettesítve (3)-as egyenletet (2)-be, majd (2)-es egyenletet (1)-be, kapjuk az alábbi összefüggést:
+
+$$
+gyeroszt=\beta_0+\beta_1(\gamma_0+\gamma_1(\delta_0+\delta_1naposzt+u_3)+\gamma_2naposzt+u_2)+\beta_2(\delta_0+\delta_1naposzt+u_3)+\beta_3naposzt+u_1 
+$$
+
+Ha feltételezzük, hogy $\mathbb{E}(u_1)=\mathbb{E}(u_2)=\mathbb{E}(u_3)=0$, valamint az eredeti értékek helyett annak standardizáltjával dolgozunk, akkor $\tilde{\beta}_0=\tilde{\gamma}_0=\tilde{\delta}_0$ is teljesül ekkor az alábbi összefügést kapjuk.
+
+$$
+\begin{array}{cr}
+z_{gyeroszt}=\tilde{\beta}_1(\tilde{\gamma}_1(\tilde{\delta}_1z_{naposzt})+\tilde{\gamma}_2z_{naposzt})+\tilde{\beta}_2(\tilde{\delta}_1z_{naposzt})+\tilde{\beta}_3z_{naposzt} & (4)\\
+z_{gyeroszt}=[\tilde{\beta}_1(\tilde{\gamma}_1\tilde{\delta}_1)+\tilde{\gamma}_2)+\tilde{\beta}_2\tilde{\delta}_1+\tilde{\beta}_3]z_{naposzt}  & (5)
+\end{array}
+$$
+
+(4)-(5) egyenlet az unoka és a nagypapa iskolázottsága közötti közvetett és közvetlen hatásokat adja meg. 
+
+Közvetlen hatás (D):
+$\tilde{\beta}_3$ lásd (1) egyenletet.
+
+Közvetett hatások (I):
+$\tilde{\beta}_2\tilde{\delta}_1$ nagymama iskolázottságán keresztül.
+$\tilde{\beta}_1\tilde{\gamma}_2$ szülő iskolázottságán keresztül közvetve.
+$\tilde{\beta}_1\tilde{\gamma}_1\tilde{\delta}_1$ nagymama, szülő iskolázottságán keresztül közvetve.
+
+A teljes (T) hatás a közvetlen (D) és a közvetett (I) hatások összege.
+
+$$
+T=I+D
+$$
+
+Vegyük észre, hogy a közvetett hatások a közvetlen hatások szorzataiból számolhatók ki. Vagyis, amennyiben egy útmodellen a közvetlen hatásokat kiszámítottuk, akkor az úton végighaladva a standardizált $\beta$ értékeket összeszorozva, megkapjuk a közvetett hatásokat a fenti egyenletbe történő behelyettesítés nélkül is.
+
+Ennél a módszernél is fontos lépés a standardizálás. A standardizálás során az eredeti változó $i$-edik eleméből kivonjuk a változó átlagát és osztjuk a szórásával.
+
+$$
+z_i=\frac{x_i-\overline{x}}{\sigma_x}
+$$
+ahol $z_i$ a standardizált, $x_i$ az eredeti érték, $\overline{x}$ az átlag, míg $\sigma_x$ az $x$ változó szórása.
+
+```{r,warning=TRUE,message=TRUE}
+model<-'# Regressziós modellek megadása
+        gyeroszt~naposzt+nanyoszt+szuloszt
+        szuloszt~naposzt+nanyoszt
+        nanyoszt~naposzt'
+SEM<-sem(model,data)
+# Beállítások - summary
+#resquare=TRUE irassa ki az R^2 értékét
+summary(SEM,rsquare=TRUE)
+# Beállítások - semPaths
+#"std" standardizált béta értékek kiíratása (itt most ez fontos lesz!)
+#style="lisrel" regresszió elrendezés
+#residuals=FALSE ne írja ki a reziduumokat
+#rotation=2 magyarázó változó a bal oldalon, magyarázott a jobb oldalon legyen
+semPaths(SEM,"std",style = "lisrel",residuals = FALSE,rotation = 2)
+```
+
+A közvetett és a közvetlen hatásokat táblázatba rendezve a következő eredményeket kapjuk:
+
+<style type="text/css">
+.tg  {border-collapse:collapse;border-spacing:0;}
+.tg td{border-color:black;border-style:solid;border-width:0px;font-family:Arial, sans-serif;font-size:14px;
+  overflow:hidden;padding:10px 5px;word-break:normal;}
+.tg th{border-color:black;border-style:solid;border-width:0px;font-family:Arial, sans-serif;font-size:14px;
+  font-weight:normal;overflow:hidden;padding:10px 5px;word-break:normal;}
+.tg .tg-5xqe{background-color:#000000;text-align:center;vertical-align:top}
+.tg .tg-baqh{text-align:center;vertical-align:top}
+.tg .tg-c3ow{border-color:inherit;text-align:center;vertical-align:top}
+.tg .tg-7btt{border-color:inherit;font-weight:bold;text-align:center;vertical-align:top}
+.tg .tg-amwm{font-weight:bold;text-align:center;vertical-align:top}
+.tg .tg-ksrh{background-color:#000000;border-color:inherit;text-align:center;vertical-align:top}
+</style>
+<table class="tg">
+<thead>
+  <tr>
+    <th class="tg-7btt">Hatások (T=D+I)</th>
+    <th class="tg-7btt" colspan="4">Magyarázó változók</th>
+  </tr>
+</thead>
+<tbody>
+  <tr>
+    <td class="tg-7btt">Magyarázott változók</td>
+    <td class="tg-7btt">gyeroszt</td>
+    <td class="tg-7btt">szuloszt</td>
+    <td class="tg-7btt">nanyoszt</td>
+    <td class="tg-amwm">naposzt</td>
+  </tr>
+  <tr>
+    <td class="tg-7btt">gyeroszt</td>
+    <td class="tg-ksrh">-</td>
+    <td class="tg-c3ow">0,41=0,41+0</td>
+    <td class="tg-c3ow">0,09=0+0,41x0,22</td>
+    <td class="tg-baqh">0,24=0,08+(0,26x0,41+0,54x0,22x0,41)</td>
+  </tr>
+  <tr>
+    <td class="tg-7btt">szuloszt</td>
+    <td class="tg-ksrh">-</td>
+    <td class="tg-ksrh">-</td>
+    <td class="tg-c3ow">0,22=0,22+0</td>
+    <td class="tg-baqh">0,38=0,26+0,54x0,22</td>
+  </tr>
+  <tr>
+    <td class="tg-amwm">nanyoszt</td>
+    <td class="tg-5xqe">-</td>
+    <td class="tg-5xqe">-</td>
+    <td class="tg-5xqe">-</td>
+    <td class="tg-baqh">0,54=0,54+0</td>
+  </tr>
+  <tr>
+    <td class="tg-amwm">naposzt</td>
+    <td class="tg-5xqe">-</td>
+    <td class="tg-5xqe">-</td>
+    <td class="tg-5xqe">-</td>
+    <td class="tg-5xqe">-</td>
+  </tr>
+</tbody>
+</table>
+
+
+
+Az eredmények azt mutatják, hogy az iskolázottságot a szülő, nagyszülő, hozzátortozó iskolázottsága pozitívan befolyásolja. Ugyanakkor a nagymama iskolázottsága közvetlenül az unoka iskolázottságára nem szignifikáns, de a szülőn keresztül mégis van pozitív hatása. A legkisebb $R^2$ érték a szülő iskolázottságának magyarázata során kapunk. 
+
+Következtetésként az eredményekből a következő tanulságokat vonhatjuk le.
+
+1. A szülők, nagyszülők, hozzátartozók iskolázottsága (közvetlenül és közvetve) is pozitívan befolyásolja a következő generáció iskolázottságát. Másképpen fogalmazva, ha a szülőnek, nagyszülőnek magasabb az iskolázottsága, akkor várhatóan a gyerek iskolázottsága is magasabb lesz. Ugyanakkor ez fordítva is igaz. A szülő, nagyszülők alacsonyabb iskolázottsága a gyerek alacsonyabb iskolázottságát is vetíti elő. Röviden tehát azt mondhatjuk, hogy az *iskolázottságnak generációkon átívelő hatása van*.
+
+2. Fontos tanulság, hogy *a közvetlen hatás hiánya* (lásd nagymama iskolázottságának hatása az unokára) *még nem jelenti azt, hogy közvetett hatás ne érvényesülne* (lásd közvetett hatás a szülő iskolázottságán keresztül).
+
+3. Sokszor *a közvetett hatás nagyobb lehet, mint a közvetlen*. Vesd össze pl. a nagypapa iskolázottságának közvetett és közvetlen hatását!
+
+Bár a struktúramodellekkel egyszerűen ki lehetett értékelni a teljes útmodellt. Nagy hátránya, hogy a feltételek teljesülését nagyon nehézkes közvetlenül vizsgáni. Éppen ezért az eredményeket rekurzív regressziós módszerekkel is megvizsgáljuk.
+
+# Rekurzív regressziós modell
+
+A vizsgálat során itt is (1)-(3) egyenletet értékeljük ki, de most egyenként.
+
+A struktúramodell a nem szignifikáns kapcsolatokat automatikusan kihagyta a modellből. Ugyanakkor a regresszió-elemzés esetében ezt manuálisan a **step()** függvénnyel kell elvégeznünk. 
+
+A nem szignifikáns elemek meghagyása a modellben növeli a hiba varianciáját, míg ha szignifikáns változót hagyunk el, akkor torzul a becslés. Éppen ezért nagyon fontos a megfelelő szignifikáns változók kiválasztása, amely $n$ változó esetén: $\sum_{i:=1}^n \binom{n}{i}=2^n-1$ egyenlet végigpróbálgatását jelentené. Két ismert heurisztikus (optimális megoldást nem garantáló) eljárás létezik. Az egyiket úgy hívják, hogy FORWARD eljárás, ahol először a legmagasabb parciális korrelációval rendelkező változót léptetik be, majd a soron következőt, ameddig vagy egy információs kritérium (pl. az Akaike féle információs kritérium (AIC)), vagy a szignifikancia szint nem lesz megfelelő, ekkor leáll a módszer. Eredményeképp általában kevesebb változóval rendelkező modellt kapunk, ahol ugyan a hiba varianciája alacsony, de a becslés a szignifikáns változók esetleges figyelmen kívül hagyása miatt lehet torzított. A másik eljárás a BACKWARD, amely pont fordítva indul. Először valamennyi változót belépteti. Ezek közül a legkisebb parciális korrelációval rendelkező, nem szignifikáns, vagy nem megfelelő információval rendelkező változót hagyjuk el. Egészen addig, ameddig még található elhegyható változó. Eredményként általában nagyobb, de kevésbé torzított, ugyanakkor nagyobb varianciával rendelkező modellt kapunk. A kettő módszer kombinációja a STEPWISE eljárás, amely képes be- és kiléptetni is egy változót. Ugyanakkor fontos megjegyezni, hogy egyik módszer sem garantálja, hogy minden szignifikáns változó bennmarad a modellben és azt sem, hogy a hiba varianciája ekkor lesz a legkisebb. Mindegyik eljárást a **step()** függvénnyel lehet megvalósítani. A **direction** paraméterrel lehet szabályozni, hogy melyik módszert alkalmazzuk. Az alapértelmezés a STEPWISE módszer alkalmazása.
+
+A változószelekció mellett másik fontos lépés a standardizálás. A standardizálást kétféleképpen végezhetjük. 
+
+1. Ha mindkét fajta együtthatót szeretnénk látni, akkor használhatjuk az **lm.beta** függvényt.
+
+```{r,warning=FALSE,message=FALSE}
+fit_gy<-lm.beta(step(lm(gyeroszt~szuloszt+nanyoszt+naposzt,data)))
+summary(fit_gy)
+```
+
+Ennek a módszernek az a hátránya, hogy a legtöbb feltételeket vizsgáló módszer (pl. VIF mutató számítása, homognenitásvizsgálat) így nem működik.
+
+2. **sacle()** függvénnyel közvetlenül standardizáljuk a változókat. Vigyázat a scale() függvény az adattáblát mátrixszá alakítja, viszont a regresszió csak adattáblán végezhető el, ezért vissza kell alakítani adattáblává az **as.data.frame()** függvénnyel!
+
+```{r,warning=FALSE,message=FALSE}
+fit_gy<-step(lm(gyeroszt~szuloszt+nanyoszt+naposzt,as.data.frame(scale(data))))
+summary(fit_gy)
+```
+Az eredmények itt is azt mutatják, hogy a nagymama iskolázottsága nincs közvetlen hatással az unoka iskolázottságára. Két tizedesjegyre kerekítve a standardizált $\beta$ értékek megegyeznek a struktúramodell eredményeivel.
+
+Ugyanezt elvégezhetjük a többi változóra is.
+
+```{r,warning=FALSE,message=FALSE}
+# Szülő iskolázottságának vizsgálata
+fit_sz<-step(lm(szuloszt~nanyoszt+naposzt,as.data.frame(scale(data))))
+summary(fit_sz)
+# Nagymama iskolázottságának vizsgálata
+fit_nm<-step(lm(nanyoszt~naposzt,as.data.frame(scale(data))))
+summary(fit_nm)
+```
+
+Itt is azt tapasztaljuk, hogy a standardizált $\beta$ értékek két tizedesjegyre kerekítve megegyeznek a struktúramodell eredményeivel. Így a közvetlen és közvetett hatások ugyanúgy számíthatók. **Vigyázat!** Itt az utolsó modellt kivéve, ahol csak egy magyarázó változó van, mindenütt a korrigált $R^2$-et kell tekinteni az $R^2$ helyett. A struktúramodell csak az $R^2$ értékeket számolta ki.
+
+Ebben az esetben ugyanakkor lehetőség van a feltételek teljesülésének vizsgálatára is. Először jelenítsük meg vizuálisan az eredményt:
+
+```{r,warning=FALSE,message=FALSE}
+plot(fit_gy) # Gyermek (unoka) iskolázottsága
+plot(fit_sz) # Szülő iskolázottsága
+plot(fit_nm) # Nagymama iskolázottsága
+```
+Az eredmények azt mutatják, hogy a kilógó elemek és a diszkrét értékek miatt sem a normalitás sem a homogenitás nem fog teljesülni. Ezt azonban megfelelő tesztekkel meg is kell vizsgálni.
+
+## Normalitásvizsgálat
+
+```{r,warning=FALSE,message=FALSE}
+shapiro.test(resid(fit_gy))
+shapiro.test(resid(fit_sz)) 
+shapiro.test(resid(fit_nm)) 
+```
+Mivel a nullhipotézis minden esetben az, hogy a hibatag normális eloszlást követ. Ennek valószínűsége pedig mindenütt kisebb, mint 0,05, ezért elmondható, hogy egyik hibatag sem követ normális eloszlást.
+
+## Homogenitás vizsgálat
+
+```{r,warning=FALSE,message=FALSE}
+gvlma(fit_gy)
+gvlma(fit_sz) 
+gvlma(fit_nm)
+```
+Az utolsó modellben nem teljesül a homogenitás, de a többiben igen.
+
+## Multikollinearitás vizsgálat
+
+A multikollinearitást figyelembe vettük, hiszen az útmodell kiszámította a közvetett hatásokat is. Ugyanakkor itt megnézhetjük, hogy ha csak az első modellt alkalmaztuk volna és a közvetett hatásokat nem építettük volna be a modellbe, vajon a VIF mutató jelezte volna, hogy a magyarázó változók egymással is összefüggenek?
+
+```{r,warning=FALSE,message=FALSE}
+vif(fit_gy)
+```
+
+Fontos tanulság, hogy a VIF mutató értéke mindenütt kisebb, mint 2, így nem jelezte volna, hogy a multikollinearitásnak torzító hatása lenne a modellre. Ugyanakkor fontos megjegyezni, hogy ezek a hatások léteznek. Ha nem használtuk volna az útmodellt, akkor nem láthattuk volna, hogy a közvetett hatások akár erősebbek is lehetnek, mint a közvetlenek. Ezért kizárólag a VIF mutatóra ne hagyatkozzunk. Nézzük meg a változók közötti korrelációt is, illetve ha van egy útmodellünk, amelyet tesztelni szeretnénk, kizárólag a VIF mutató alacsony értéke ne rettentsen el ettől. Lásd pl. a korrelációs táblázatokat, ahol az látható, hogy a változók között mindenütt van kapcsolat. Ezek az értékek pedig összevethetők egymással.
+
+```{r,warning=FALSE,message=FALSE}
+kable(cor(data),digits = 2) # Pearson
+kable(cor(data,method = "spearman"),digits = 2) # Spearman
+kable(cor(data,method = "kendall"),digits = 2) # Kendall
+```
+
+
+**Összefoglalás:** *A vizsgálat kimutatta, hogy az iskolázottság két generáción kersztül is pozitívan hat a következő generáció iskolázottságára. A generáción átívelő hatások inkább közvetve jelentkeznek. A regresszió feltételei közül a normalitás egyik esetben sem, a homogenitás a nagyszülök iskolázottságának vizsgálata során nem teljesül.*
+
+A fenti vizsgálatot mediánregresszióval is el lehet végezni. Ennek előnye, hogy a normalitásnak és a szórások homogenitásának nem kell teljesülnie ahhoz, hogy a közvetlen és közvetett hatásokat meghatározzuk. Ráadásul ez a vizsgálat bármely kvantilisre elvégezhető, így a magas és alacsony iskolázottság külön vizsgálható.
+
+**Szorgalmi házi feladat** Kvantilis regresszión alapuló útelemzés segítségével határozza meg, hogy az iskolai végzettséget mennyiben befolyásolják közvetlenül, illetve közvetve a szülők, illetve a nagyszülők iskolai végzettsége. Vizsgálja meg a hatásokat különböző kvantilisekben is. Értelmezze az eredményeket.
+
+# Alklamazott programcsomagok hivatkozásai
+
+```{r,warning=FALSE,message=FALSE}
+print(citation("base"),bibtex=FALSE)
+print(citation("foreign"),bibtex=FALSE)
+print(citation("corrgram"),bibtex=FALSE)
+print(citation("knitr"),bibtex=FALSE)
+print(citation("lavaan"),bibtex=FALSE)
+print(citation("semPlot"),bibtex=FALSE)
+print(citation("car"),bibtex=FALSE)
+print(citation("gvlma"),bibtex=FALSE)
+```
+
