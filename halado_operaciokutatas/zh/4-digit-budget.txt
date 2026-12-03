@@ -1,0 +1,14 @@
+(IV) Knapsack problem: limited digit sums
+
+Consider the following set of positive integers:
+
+S = {19, 27, 38, 46, 57, 68, 79, 84, 93, 107, 118, 129, 137, 148, 159, 173, 184, 196, 207, 218, 239, 287}.
+
+The digit sum of an integer is the sum of its decimal digits, e.g. 207 has digit sum 2+0+7=9, and 79 has digit sum 7+9=16.
+The total digit-sum budget is 103.
+
+(a) Find a subset of S with the largest possible sum of its members, subject to the sum of all their digit sums being at most 103. Each integer may be chosen at most once. Report the subset, its sum, and its total digit sum.
+(10 pts)
+
+(+b) Now choose a MULTISET of members of S, permitting repeated choices. Retain the digit-sum budget of 103. Additionally, for every value i, the contribution from copies of that value must not exceed 410: i times (number of copies of i) <= 410. For example, 173 can occur at most twice, while 107 can occur at most three times. Find the largest possible total sum and report the number of copies of each selected value and the total digit sum.
+(+15 pts)

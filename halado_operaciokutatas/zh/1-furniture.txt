@@ -1,0 +1,21 @@
+(I) Product mix problem
+
+A custom furniture workshop makes six kinds of furniture: A, B, C, D, E, and F. Each unit consumes wood and workshop hours. The available quantities for the coming month, the unit requirements, and the selling prices are given below. Only whole units of furniture may be produced. The goal is to maximize revenue.
+
+             A       B       C       D       E       F      Available
+Wood       18.37   29.42   25.91   38.76   20.83   59.47       790.73
+Hours       6.51    8.72    7.62   10.62    5.31   14.69       251.87
+-------
+Price ($) 140.27  190.34  172.91  243.57  131.86  363.71
+
+(a) Formulate a GNU MathProg model. What is the maximum revenue? Report the number of units of each furniture type and the unused resources.
+(10 pts)
+
+(b) The workshop can sell at most the following number of units of each type. Keep all resource constraints from (a). Determine the new maximum revenue and the production plan.
+(5 pts)
+
+             A       B       C       D       E       F
+Demand      11       7       8       6      13       9
+
+(+c) Keep the production limits from (b). Due to a price agreement, only the first 3 units sold of EACH furniture type receive its listed full price. Any additional units of that type (up to its demand limit) can be sold for 78% of the listed price. Maximize revenue again. Report the total production and distinguish full-price from discounted units.
+(+15 pts)

@@ -1,0 +1,26 @@
+(II) Transportation problem
+
+Four storage tanks supply three fuel stations. Their reserves and the current station shortages are listed below. Each unit sent from a tank to a station incurs the corresponding transportation cost. Fuel can be divided into fractional units; unused fuel may stay in the tanks.
+
+Reserves:
+Tank1: 294 units
+Tank2: 241 units
+Tank3: 204 units
+Tank4: 209 units
+
+Shortages:
+Station-A: 261 units
+Station-B: 275 units
+Station-C: 278 units
+
+Transportation costs ($ per fuel unit):
+           Tank1   Tank2   Tank3   Tank4
+Station-A   24.63   18.71   17.46   31.44
+Station-B   29.11   21.65   18.53   28.93
+Station-C   27.48   24.36   20.78   32.13
+
+(a) Deliver exactly the required amounts to all three stations without exceeding any tank's reserve. Find the minimum transportation cost and the quantities moved along the routes.
+(10 pts)
+
+(b) Consider a separate maintenance day on which no deliveries to stations are made. Instead, the tanks must be balanced: at the end, every tank must contain exactly the same amount of fuel. Transfers between tanks are permitted in either direction, and may pass through other tanks. No fuel is lost. The cost is $1.17 per kilometer per fuel unit. Distances (km) are symmetric: 1-2: 14.7, 1-3: 18.4, 1-4: 29.7, 2-3: 9.3, 2-4: 17.6, 3-4: 7.9. Find the minimum total balancing cost and list all transfers involving a positive amount of fuel.
+(5 pts)

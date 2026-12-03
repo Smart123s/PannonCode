@@ -1,0 +1,18 @@
+(III) Assignment problem
+
+Seven excavation robots R1-R7 are available for seven different tasks T1-T7. The cost of letting each robot perform each task is shown in the table. A task must be completed by one robot; a robot can work on multiple tasks only when a subproblem explicitly allows this.
+
+         T1      T2      T3      T4      T5      T6      T7
+R1    50.199  47.868  41.350  42.712  43.347  44.146  38.468
+R2    49.580  40.229  46.859  46.188  42.561  51.533  44.152
+R3    33.351  31.617  31.566  38.388  32.674  40.326  33.909
+R4    57.753  47.470  50.526  54.829  48.364  45.583  42.735
+R5    45.446  40.498  44.419  41.325  39.260  46.717  32.744
+R6    37.602  46.781  39.603  45.286  36.961  42.645  31.489
+R7    39.425  42.304  35.206  49.061  39.268  50.649  49.406
+
+(a) Each robot may perform at most one task. All tasks must be done exactly once. What is the minimum total cost, and which robot does each task?
+(10 pts)
+
+(+b) All tasks must still be done exactly once, but each robot may now perform up to TWO tasks. Find the new minimum cost and the assignment.
+(+10 pts)
